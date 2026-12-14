@@ -1,6 +1,7 @@
 #include "keyboard.h"
 #include "serial.h"
 #include "../include/io.h"
+#include "../arch/interrupts.h"
 
 namespace {
 
@@ -85,21 +86,39 @@ int serial_translate(char ch) {
     return c;
 }
 
+// Key presses are decoded in the IRQ1 handler and queued in a ring buffer.
+constexpr int QUEUE_SIZE = 128;
+volatile int queue[QUEUE_SIZE];
+volatile uint32_t q_head = 0, q_tail = 0;   // head: next write, tail: next read
+
+void on_irq(InterruptFrame*) {
+    uint8_t status = inb(0x64);
+    if (!(status & 0x01)) return;
+    uint8_t sc = inb(0x60);
+    if (status & 0x20) return;                // mouse byte
+    if (sc == 0xE0) { extended = true; return; }
+    int k = translate(sc);
+    if (k == KEY_NONE) return;
+    if (q_head - q_tail < QUEUE_SIZE) {       // drop keys when full
+        queue[q_head % QUEUE_SIZE] = k;
+        q_head = q_head + 1;
+    }
+}
+
 } // namespace
 
 namespace keyboard {
 
 void init() {
     while (inb(0x64) & 0x01) inb(0x60);   // flush pending bytes
+    interrupts::set_irq_handler(1, on_irq);
 }
 
 int poll() {
-    uint8_t status = inb(0x64);
-    if (!(status & 0x01)) return KEY_NONE;
-    uint8_t sc = inb(0x60);
-    if (status & 0x20) return KEY_NONE;   // byte came from the mouse port
-    if (sc == 0xE0) { extended = true; return KEY_NONE; }
-    return translate(sc);
+    if (q_tail == q_head) return KEY_NONE;
+    int k = queue[q_tail % QUEUE_SIZE];
+    q_tail = q_tail + 1;
+    return k;
 }
 
 } // namespace keyboard
@@ -120,7 +139,7 @@ int wait_key() {
     for (;;) {
         int k = poll();
         if (k != KEY_NONE) return k;
-        cpu_pause();
+        cpu_halt();                       // sleep until the next interrupt (key or timer tick)
     }
 }
 

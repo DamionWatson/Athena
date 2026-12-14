@@ -3,6 +3,8 @@
 #include "drivers/vga.h"
 #include "drivers/serial.h"
 #include "drivers/keyboard.h"
+#include "drivers/timer.h"
+#include "arch/interrupts.h"
 #include "mm/heap.h"
 #include "shell/shell.h"
 #include "version.h"
@@ -27,8 +29,11 @@ void banner(uint32_t boot_drive) {
 extern "C" void kmain(uint32_t boot_drive) {
     serial::init();
     console::init();
-    keyboard::init();
+    interrupts::init();               // GDT, IDT, CPU exception handlers, PIC
     heap::init(HEAP_START, HEAP_SIZE);
+    timer::init();                    // IRQ0, 1000 Hz
+    keyboard::init();                 // IRQ1
+    interrupts::enable();
     banner(boot_drive);
     shell::run();
 }

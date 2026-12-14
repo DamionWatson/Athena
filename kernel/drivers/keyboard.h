@@ -12,7 +12,7 @@ enum Key : int {
 
 constexpr int KEY_CTRL(char c) { return c & 0x1F; }   // Ctrl+letter -> 1..26
 
-// PS/2 keyboard (scancode set 1), polled.
+// PS/2 keyboard (scancode set 1), interrupt driven (IRQ1) with a key queue.
 namespace keyboard {
 void init();
 int poll();           // returns KEY_NONE if no key is waiting

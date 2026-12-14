@@ -70,11 +70,24 @@ class Machine:
         first_nl = out.find("\n")              # drop the echoed command line
         return out[first_nl + 1:] if first_nl >= 0 else ""
 
-    def screendump(self, path):
+    def monitor(self, command, wait=0.2):
         s = socket.socket(socket.AF_UNIX)
         s.connect(self.monitor_path)
-        s.sendall(f"screendump {os.path.abspath(path)}\n".encode())
-        time.sleep(0.5)
+        s.sendall(command.encode() + b"\n")
+        time.sleep(wait)
+        s.close()
+
+    def screendump(self, path):
+        self.monitor(f"screendump {os.path.abspath(path)}", wait=0.5)
+
+    def type_keys(self, keys):
+        """Press keys on the emulated PS/2 keyboard (QEMU sendkey names)."""
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(self.monitor_path)
+        for k in keys:
+            s.sendall(f"sendkey {k}\n".encode())
+            time.sleep(0.05)
+        time.sleep(0.2)
         s.close()
 
     def close(self):
@@ -139,6 +152,27 @@ def main():
         out = m.run("date")
         check("date reads RTC", "(RTC)" in out, out)
 
+        # --- milestone 2: interrupts and timer ---
+        out = m.run("uptime")
+        check("uptime counts timer ticks", out.startswith("up 0:00:") and "ms since boot" in out, out)
+        ms1 = int(out.split("(")[1].split()[0])
+        t0 = time.time()
+        m.run("sleep 1000")
+        elapsed = time.time() - t0
+        check("sleep 1000 waits about 1 s", 0.9 <= elapsed <= 2.5, f"took {elapsed:.2f}s")
+        out = m.run("uptime")
+        ms2 = int(out.split("(")[1].split()[0])
+        check("timer advanced during sleep", ms2 - ms1 >= 1000, f"{ms1} -> {ms2}")
+
+        with m.lock:
+            start = len(m.output)
+        m.type_keys(["e", "c", "h", "o", "spc", "shift-h", "i", "ret"])
+        m.wait_for(PROMPT, 5, start)
+        check("PS/2 keyboard via IRQ1 (shift too)", "\nHi\r\n" in m.output[start:], repr(m.output[start:]))
+
+        out = m.run("crash")
+        check("crash asks for confirmation", "--yes" in out, out)
+
         if args.screenshot:
             m.run("clear")
             m.run("ver")
@@ -151,6 +185,19 @@ def main():
             check("shutdown powers off QEMU", True)
         except subprocess.TimeoutExpired:
             check("shutdown powers off QEMU", False, m.output[-500:])
+    except AssertionError as e:
+        failed += 1
+        print(f"  FAIL  {e}")
+    finally:
+        m.close()
+
+    # A CPU exception must show the panic screen (needs a fresh machine: it halts).
+    m = Machine(args.image, args.qemu)
+    try:
+        m.wait_for(PROMPT, timeout=15)
+        m.send("crash --yes\r")
+        m.wait_for("KERNEL PANIC", 5)
+        check("divide error shows panic screen", "EXCEPTION 0 (Divide by zero)" in m.output, m.output[-500:])
     except AssertionError as e:
         failed += 1
         print(f"  FAIL  {e}")

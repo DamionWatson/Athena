@@ -6,6 +6,7 @@
 #include "../mm/heap.h"
 #include "../include/io.h"
 #include "../version.h"
+#include "../drivers/timer.h"
 
 namespace shell {
 int history_count();
@@ -84,6 +85,39 @@ int cmd_date(int, char**) {
     return 0;
 }
 
+int cmd_uptime(int, char**) {
+    uint32_t t = timer::ticks();
+    uint32_t secs = t / timer::HZ;
+    console::printf("up %u:%02u:%02u (%u ms since boot)\n", secs / 3600, (secs / 60) % 60, secs % 60, t);
+    return 0;
+}
+
+int cmd_sleep(int argc, char** argv) {
+    uint32_t ms;
+    if (argc < 2 || !parse_uint(argv[1], &ms)) { console::write("usage: sleep <milliseconds>\n"); return 1; }
+    timer::sleep_ms(ms);
+    return 0;
+}
+
+int cmd_beep(int argc, char** argv) {
+    uint32_t freq = 880, ms = 200;
+    if (argc > 1 && !parse_uint(argv[1], &freq)) { console::write("usage: beep [hz] [ms]\n"); return 1; }
+    if (argc > 2 && !parse_uint(argv[2], &ms)) { console::write("usage: beep [hz] [ms]\n"); return 1; }
+    timer::beep(freq, ms);
+    return 0;
+}
+
+int cmd_crash(int argc, char** argv) {
+    if (argc < 2 || strcmp(argv[1], "--yes")) {
+        console::write("This halts the system with a CPU exception. Run 'crash --yes' to confirm.\n");
+        return 1;
+    }
+    // Divide by zero -> CPU exception 0 -> panic screen. Done in assembly because
+    // the compiler is free to optimise a C++ division by zero away.
+    asm volatile("xor %%ecx, %%ecx; mov $1, %%eax; xor %%edx, %%edx; div %%ecx" ::: "eax", "ecx", "edx");
+    return 0;
+}
+
 int cmd_reboot(int, char**) {
     console::write("Rebooting...\n");
     while (inb(0x64) & 0x02) {}
@@ -116,6 +150,10 @@ const Command commands[] = {
     {"color",    "color <fg> [bg]",    "Set text colour",                    cmd_color},
     {"history",  "history",            "Show recent commands",               cmd_history},
     {"date",     "date",               "Show date and time from the RTC",    cmd_date},
+    {"uptime",   "uptime",             "Time since boot",                    cmd_uptime},
+    {"sleep",    "sleep <ms>",         "Wait for a number of milliseconds",  cmd_sleep},
+    {"beep",     "beep [hz] [ms]",     "Play a tone on the PC speaker",      cmd_beep},
+    {"crash",    "crash --yes",        "Test the CPU exception screen",      cmd_crash},
     {"reboot",   "reboot",             "Restart the computer",               cmd_reboot},
     {"shutdown", "shutdown",           "Power off (QEMU/Bochs/VirtualBox)",  cmd_shutdown},
 };
