@@ -1,0 +1,3 @@
+The disk has an MBR partition table. The kernel sits in the
+first megabyte, and the rest is one FAT16 partition, so the
+disk image can be opened on Windows or Linux.

@@ -1,0 +1,2 @@
+- milestone 4: text editor
+- milestone 5: file explorer

@@ -1,0 +1,5 @@
+TextOS is a small text-based operating system for x86 PCs.
+
+Bootloader: assembly (NASM)
+Kernel and programs: C++
+Build tools and tests: Python
