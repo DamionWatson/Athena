@@ -2,7 +2,8 @@
 ; - loads the kernel from LBA 1 into physical 0x10000 using BIOS INT 13h extensions
 ; - enables the A20 line, loads a flat GDT and switches to 32-bit protected mode
 ; - jumps to the kernel entry point at 0x10000
-; tools/mkimage.py patches `kernel_sectors` (offset 0x1FC) with the kernel size.
+; tools/mkimage.py patches `kernel_sectors` (offset 0x1B0) with the kernel size and
+; writes the MBR partition table (0x1BE..0x1FD) describing the FAT16 data partition.
 
 [bits 16]
 [org 0x7C00]
@@ -140,6 +141,7 @@ boot_drive  db 0
 msg_loading db "TextOS boot", 0
 msg_error   db 13, 10, "Disk error!", 0
 
-times 0x1FC - ($ - $$) db 0
+times 0x1B0 - ($ - $$) db 0
 kernel_sectors dw 0              ; patched by tools/mkimage.py
+times 0x1FE - ($ - $$) db 0      ; disk signature + partition table (filled by mkimage.py)
 dw 0xAA55

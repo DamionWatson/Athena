@@ -3,6 +3,7 @@
 #include "../lib/string.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/vga.h"
+#include "../fs/path.h"
 
 namespace shell {
 extern const Command commands[];
@@ -14,14 +15,19 @@ namespace {
 constexpr int HISTORY = 16;
 char history[HISTORY][shell::MAX_LINE];
 int history_len = 0;
+char current_dir[path::MAX] = "/";
 
 void prompt() {
     uint8_t saved = console::color();
     console::set_color(vga::LIGHT_GREEN, vga::BLACK);
     console::write("textos");
     console::set_color(vga::LIGHT_GREY, vga::BLACK);
+    console::write(":");
+    console::set_color(vga::LIGHT_CYAN, vga::BLACK);
+    console::write(current_dir);
+    console::set_color(vga::LIGHT_GREY, vga::BLACK);
     console::write("> ");
-    (void)saved;
+    console::set_color(saved & 0x0F, saved >> 4);
 }
 
 void add_history(const char* line) {
@@ -98,6 +104,19 @@ int execute(char* line) {
 }
 
 int history_count() { return history_len; }
+
+const char* cwd() { return current_dir; }
+
+void set_cwd(const char* p) {
+    strncpy(current_dir, p, path::MAX - 1);
+    current_dir[path::MAX - 1] = 0;
+}
+
+bool resolve(const char* input, char* out) {
+    if (path::resolve(current_dir, input, out)) return true;
+    console::printf("%s: path too long\n", input);
+    return false;
+}
 const char* history_entry(int i) { return history[i % HISTORY]; }
 
 void run() {

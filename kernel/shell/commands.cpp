@@ -7,6 +7,13 @@
 #include "../include/io.h"
 #include "../version.h"
 #include "../drivers/timer.h"
+#include "../drivers/rtc.h"
+
+int cmd_ls(int, char**);    int cmd_cd(int, char**);    int cmd_pwd(int, char**);
+int cmd_cat(int, char**);   int cmd_mkdir(int, char**); int cmd_rmdir(int, char**);
+int cmd_rm(int, char**);    int cmd_cp(int, char**);    int cmd_mv(int, char**);
+int cmd_touch(int, char**); int cmd_write(int, char**); int cmd_append(int, char**);
+int cmd_df(int, char**);
 
 namespace shell {
 int history_count();
@@ -73,15 +80,9 @@ int cmd_history(int, char**) {
     return 0;
 }
 
-uint8_t cmos(uint8_t reg) { outb(0x70, reg); return inb(0x71); }
-uint8_t bcd(uint8_t v, bool binary) { return binary ? v : static_cast<uint8_t>((v & 0x0F) + (v >> 4) * 10); }
-
 int cmd_date(int, char**) {
-    while (cmos(0x0A) & 0x80) {}   // wait while RTC update in progress
-    bool binary = cmos(0x0B) & 0x04;
-    uint8_t s = bcd(cmos(0x00), binary), m = bcd(cmos(0x02), binary), h = bcd(cmos(0x04), binary);
-    uint8_t d = bcd(cmos(0x07), binary), mo = bcd(cmos(0x08), binary), y = bcd(cmos(0x09), binary);
-    console::printf("20%02u-%02u-%02u %02u:%02u:%02u (RTC)\n", y, mo, d, h, m, s);
+    rtc::DateTime t = rtc::now();
+    console::printf("%04u-%02u-%02u %02u:%02u:%02u (RTC)\n", t.year, t.month, t.day, t.hour, t.minute, t.second);
     return 0;
 }
 
@@ -142,20 +143,33 @@ namespace shell {
 extern const Command commands[];
 extern const int command_count;
 const Command commands[] = {
-    {"help",     "help [command]",     "List commands or show help for one", cmd_help},
+    {"help",     "help [command]",     "List commands / show usage", cmd_help},
     {"clear",    "clear",              "Clear the screen",                   cmd_clear},
     {"echo",     "echo [text...]",     "Print text",                         cmd_echo},
     {"ver",      "ver",                "Show OS version",                    cmd_ver},
-    {"mem",      "mem",                "Show memory and heap usage",         cmd_mem},
+    {"mem",      "mem",                "Show memory usage",         cmd_mem},
+    {"ls",       "ls [path]",          "List a directory",                   cmd_ls},
+    {"cd",       "cd [dir]",           "Change directory", cmd_cd},
+    {"pwd",      "pwd",                "Show current directory",        cmd_pwd},
+    {"cat",      "cat <file>...",      "Show file contents",                 cmd_cat},
+    {"write",    "write <file> [text]","Write text to a file",  cmd_write},
+    {"append",   "append <file> <text>","Add a line to a file",      cmd_append},
+    {"touch",    "touch <file>...",    "Create file / update its time", cmd_touch},
+    {"mkdir",    "mkdir <dir>...",     "Create directories",                 cmd_mkdir},
+    {"rmdir",    "rmdir <dir>...",     "Remove empty directories",           cmd_rmdir},
+    {"rm",       "rm <file>...",       "Delete files",                       cmd_rm},
+    {"cp",       "cp <file> <dest>",   "Copy a file",                        cmd_cp},
+    {"mv",       "mv <src> <dest>",    "Move or rename", cmd_mv},
+    {"df",       "df",                 "Show disk usage",    cmd_df},
     {"color",    "color <fg> [bg]",    "Set text colour",                    cmd_color},
     {"history",  "history",            "Show recent commands",               cmd_history},
-    {"date",     "date",               "Show date and time from the RTC",    cmd_date},
+    {"date",     "date",               "Show date and time",    cmd_date},
     {"uptime",   "uptime",             "Time since boot",                    cmd_uptime},
-    {"sleep",    "sleep <ms>",         "Wait for a number of milliseconds",  cmd_sleep},
-    {"beep",     "beep [hz] [ms]",     "Play a tone on the PC speaker",      cmd_beep},
-    {"crash",    "crash --yes",        "Test the CPU exception screen",      cmd_crash},
+    {"sleep",    "sleep <ms>",         "Wait some milliseconds",  cmd_sleep},
+    {"beep",     "beep [hz] [ms]",     "Play a tone on the speaker",      cmd_beep},
+    {"crash",    "crash --yes",        "Test the panic screen",      cmd_crash},
     {"reboot",   "reboot",             "Restart the computer",               cmd_reboot},
-    {"shutdown", "shutdown",           "Power off (QEMU/Bochs/VirtualBox)",  cmd_shutdown},
+    {"shutdown", "shutdown",           "Power off",  cmd_shutdown},
 };
 const int command_count = sizeof(commands) / sizeof(commands[0]);
 
@@ -163,16 +177,26 @@ const int command_count = sizeof(commands) / sizeof(commands[0]);
 
 namespace {
 int cmd_help(int argc, char** argv) {
-    for (int i = 0; i < shell::command_count; ++i) {
-        const auto& c = shell::commands[i];
-        if (argc > 1) {
+    if (argc > 1) {
+        for (int i = 0; i < shell::command_count; ++i) {
+            const auto& c = shell::commands[i];
             if (!strcmp(argv[1], c.name)) { console::printf("usage: %s\n  %s\n", c.usage, c.help); return 0; }
-            continue;
         }
-        console::printf("  %-18s %s\n", c.usage, c.help);
+        console::printf("help: no such command '%s'\n", argv[1]);
+        return 1;
     }
-    if (argc > 1) { console::printf("help: no such command '%s'\n", argv[1]); return 1; }
-    console::write("Keys: Up/Down = history, Ctrl+C = cancel line, Ctrl+L = clear screen\n");
+    // Two columns of "name  description" so every command fits on one screen.
+    int half = (shell::command_count + 1) / 2;
+    for (int i = 0; i < half; ++i) {
+        const auto& a = shell::commands[i];
+        console::printf(" %-8s %-30.30s", a.name, a.help);
+        if (i + half < shell::command_count) {
+            const auto& b = shell::commands[i + half];
+            console::printf(" %-8s %.29s", b.name, b.help);
+        }
+        console::putc('\n');
+    }
+    console::write("\n'help <command>' for usage.  Keys: Up/Down history, Ctrl+C cancel, Ctrl+L clear\n");
     return 0;
 }
 }

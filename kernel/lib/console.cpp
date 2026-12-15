@@ -37,12 +37,17 @@ void format(Sink& s, const char* fmt, va_list ap) {
         if (*fmt == '-') { left = true; ++fmt; }
         if (*fmt == '0') { pad = '0'; ++fmt; }
         while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        int precision = -1;
+        if (*fmt == '.') {
+            ++fmt; precision = 0;
+            while (*fmt >= '0' && *fmt <= '9') precision = precision * 10 + (*fmt++ - '0');
+        }
         int start = s.len;
         switch (*fmt) {
             case 's': {
                 const char* str = va_arg(ap, const char*);
                 if (!str) str = "(null)";
-                int n = 0; while (str[n]) ++n;
+                int n = 0; while (str[n] && (precision < 0 || n < precision)) ++n;
                 if (!left) for (int i = n; i < width; ++i) s.put(' ');
                 for (int i = 0; i < n; ++i) s.put(str[i]);
                 break;

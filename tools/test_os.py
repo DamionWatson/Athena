@@ -10,6 +10,8 @@ usage: test_os.py build/textos.img [--screenshot out.ppm] [--qemu qemu-system-i3
 """
 import argparse
 import os
+import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -17,17 +19,20 @@ import tempfile
 import threading
 import time
 
-PROMPT = "textos> "
+PROMPT = re.compile(r"textos:(/[^\r\n>]*)> ")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fsutil import open_fs  # noqa: E402
 
 
 class Machine:
-    def __init__(self, image, qemu):
+    def __init__(self, image, qemu, snapshot=False):
         self.tmp = tempfile.mkdtemp(prefix="textos-")
         self.monitor_path = os.path.join(self.tmp, "monitor.sock")
         self.proc = subprocess.Popen(
             [qemu, "-drive", f"format=raw,file={image}", "-display", "none",
              "-serial", "stdio", "-monitor", f"unix:{self.monitor_path},server,nowait",
-             "-no-reboot", "-m", "64"],
+             "-no-reboot", "-m", "64"] + (["-snapshot"] if snapshot else []),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.output = ""
         self.lock = threading.Lock()
@@ -42,12 +47,19 @@ class Machine:
                 self.output += b.decode("latin-1")
 
     def wait_for(self, text, timeout=10.0, start=0):
+        """Wait for a string or compiled regex in the output after `start`.
+        Returns (match start, match end)."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             with self.lock:
-                idx = self.output.find(text, start)
-            if idx >= 0:
-                return idx + len(text)
+                if isinstance(text, str):
+                    idx = self.output.find(text, start)
+                    span = (idx, idx + len(text)) if idx >= 0 else None
+                else:
+                    m = text.search(self.output, start)
+                    span = m.span() if m else None
+            if span:
+                return span
             if self.proc.poll() is not None:
                 break
             time.sleep(0.05)
@@ -64,8 +76,8 @@ class Machine:
         with self.lock:
             start = len(self.output)
         self.send(command + "\r")
-        end = self.wait_for(PROMPT, timeout, start)
-        out = self.output[start:end - len(PROMPT)]
+        end, _ = self.wait_for(PROMPT, timeout, start)
+        out = self.output[start:end]
         out = out.replace("\r\n", "\n")
         first_nl = out.find("\n")              # drop the echoed command line
         return out[first_nl + 1:] if first_nl >= 0 else ""
@@ -103,7 +115,11 @@ def main():
     ap.add_argument("--screenshot")
     args = ap.parse_args()
 
-    m = Machine(args.image, args.qemu)
+    # Work on a copy: the tests write to the disk.
+    work = tempfile.mkdtemp(prefix="textos-test-")
+    image = os.path.join(work, "disk.img")
+    shutil.copy(args.image, image)
+    m = Machine(image, args.qemu)
     passed = failed = 0
 
     def check(name, cond, detail=""):
@@ -118,6 +134,7 @@ def main():
     try:
         m.wait_for(PROMPT, timeout=15)
         check("boots to shell prompt", "Type 'help'" in m.output)
+
 
         out = m.run("help")
         check("help lists commands", all(c in out for c in ("echo", "mem", "shutdown")), out)
@@ -173,6 +190,52 @@ def main():
         out = m.run("crash")
         check("crash asks for confirmation", "--yes" in out, out)
 
+        # --- milestone 3: disk and FAT16 ---
+        check("FAT16 volume mounted at boot", "FAT16 volume TEXTOS mounted" in m.output, m.output[:600])
+        out = m.run("ls")
+        check("ls shows files from the build", all(x in out for x in ("docs", "notes", "readme.txt")), out)
+        out = m.run("cat readme.txt")
+        check("cat reads a file", "Welcome to TextOS!" in out, out)
+        m.run("cd docs")
+        out = m.run("pwd")
+        check("cd + pwd", out.strip() == "/docs", out)
+        check("prompt shows directory", "textos:/docs> " in m.output[-200:], m.output[-200:])
+        out = m.run("cat about.txt ../notes/todo.txt")
+        check("relative paths and ..", "C++" in out and "text editor" in out, out)
+        m.run("cd /")
+        m.run("mkdir projects")
+        m.run("write projects/hello.txt Hello from TextOS")
+        m.run("append projects/hello.txt second line")
+        out = m.run("cat /projects/hello.txt")
+        check("mkdir + write + append", out == "Hello from TextOS\nsecond line\n", repr(out))
+        big = "x" * 70
+        for i in range(40):                         # > 1 cluster: exercises cluster chains
+            m.run(f"append big.txt {i:02d}{big}")
+        out = m.run("ls")
+        check("multi-cluster file size", re.search(r"big\.txt\s+2920\b", out) is not None, out)
+        m.run("cp big.txt projects")
+        m.run("mv projects/hello.txt projects/greeting.txt")
+        out = m.run("ls projects")
+        check("cp into dir + mv rename", "big.txt" in out and "greeting.txt" in out and "hello.txt" not in out, out)
+        m.run("mkdir old")
+        m.run("touch old/empty.txt")
+        m.run("mv old projects")
+        out = m.run("ls projects/old")
+        check("mv directory into directory", "empty.txt" in out, out)
+        out = m.run("rmdir projects/old")
+        check("rmdir refuses non-empty dir", "not empty" in out, out)
+        m.run("rm projects/old/empty.txt")
+        m.run("rmdir projects/old")
+        m.run("rm big.txt")
+        out = m.run("ls")
+        check("rm + rmdir", "big.txt" not in out and "old" not in out, out)
+        out = m.run("write averyverylongname.txt x")
+        check("8.3 name rule enforced", "invalid name" in out, out)
+        out = m.run("cat nothere.txt")
+        check("missing file error", "no such file" in out, out)
+        out = m.run("df")
+        check("df shows free space", "Free" in out and "TEXTOS" in out, out)
+
         if args.screenshot:
             m.run("clear")
             m.run("ver")
@@ -191,8 +254,25 @@ def main():
     finally:
         m.close()
 
+    # The files TextOS wrote must be readable from the PC (host-side FAT16 check).
+    try:
+        _, fs = open_fs(image)
+        data = fs.read_file("/projects/greeting.txt")
+        check("host reads file written by TextOS", data == b"Hello from TextOS\nsecond line\n", repr(data))
+        copy = fs.read_file("/projects/big.txt")
+        check("host reads multi-cluster copy", len(copy) == 2920 and copy.startswith(b"00xxx"), len(copy))
+        if shutil.which("fsck.fat"):
+            part = os.path.join(work, "part.img")
+            with open(image, "rb") as f, open(part, "wb") as g:
+                f.seek(2048 * 512)
+                g.write(f.read())
+            r = subprocess.run(["fsck.fat", "-n", part], capture_output=True, text=True)
+            check("fsck.fat finds no errors", r.returncode == 0, r.stdout + r.stderr)
+    except Exception as e:  # noqa: BLE001
+        check("host-side image check", False, repr(e))
+
     # A CPU exception must show the panic screen (needs a fresh machine: it halts).
-    m = Machine(args.image, args.qemu)
+    m = Machine(args.image, args.qemu, snapshot=True)
     try:
         m.wait_for(PROMPT, timeout=15)
         m.send("crash --yes\r")
@@ -204,6 +284,7 @@ def main():
     finally:
         m.close()
 
+    shutil.rmtree(work, ignore_errors=True)
     print(f"\n{passed} passed, {failed} failed")
     sys.exit(1 if failed else 0)
 

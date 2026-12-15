@@ -14,5 +14,10 @@ struct Command {
 };
 
 void run();                       // never returns
+const char* cwd();                // current directory (absolute, normalized)
+void set_cwd(const char* path);
+// Resolve a user-typed path against the current directory. Prints an error and
+// returns false if it is too long.
+bool resolve(const char* input, char* out);
 int execute(char* line);          // parse and run one command line
 }

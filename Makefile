@@ -39,8 +39,10 @@ $(BUILD)/kernel.elf: $(OBJS) kernel/linker.ld
 $(BUILD)/kernel.bin: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
-$(BUILD)/textos.img: $(BUILD)/boot.bin $(BUILD)/kernel.bin tools/mkimage.py
-	$(PYTHON) tools/mkimage.py --boot $(BUILD)/boot.bin --kernel $(BUILD)/kernel.bin -o $@
+ROOTFS   := $(shell find rootfs -type f)
+
+$(BUILD)/textos.img: $(BUILD)/boot.bin $(BUILD)/kernel.bin tools/mkimage.py tools/fat16.py $(ROOTFS)
+	$(PYTHON) tools/mkimage.py --boot $(BUILD)/boot.bin --kernel $(BUILD)/kernel.bin --files rootfs -o $@
 
 run: $(BUILD)/textos.img
 	$(QEMU) -drive format=raw,file=$< -serial stdio

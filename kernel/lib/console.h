@@ -16,6 +16,6 @@ void printf(const char* fmt, ...);
 void vprintf(const char* fmt, va_list ap);
 }
 
-// Format into a buffer (supports %s %c %d %u %x %X %p %% with width and '0'/'-' flags).
+// Format into a buffer (supports %s %c %d %u %x %X %p %% with width, .precision (for %s) and '0'/'-' flags).
 int ksnprintf(char* buf, int size, const char* fmt, ...);
 int kvsnprintf(char* buf, int size, const char* fmt, va_list ap);
