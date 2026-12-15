@@ -14,6 +14,8 @@ int cmd_cat(int, char**);   int cmd_mkdir(int, char**); int cmd_rmdir(int, char*
 int cmd_rm(int, char**);    int cmd_cp(int, char**);    int cmd_mv(int, char**);
 int cmd_touch(int, char**); int cmd_write(int, char**); int cmd_append(int, char**);
 int cmd_df(int, char**);
+int cmd_disks(int, char**); int cmd_parts(int, char**); int cmd_mklabel(int, char**);
+int cmd_mkpart(int, char**); int cmd_rmpart(int, char**); int cmd_format(int, char**);
 
 namespace shell {
 int history_count();
@@ -161,6 +163,12 @@ const Command commands[] = {
     {"cp",       "cp <file> <dest>",   "Copy a file",                        cmd_cp},
     {"mv",       "mv <src> <dest>",    "Move or rename", cmd_mv},
     {"df",       "df",                 "Show disk usage",    cmd_df},
+    {"disks",    "disks",              "List disks",                         cmd_disks},
+    {"parts",    "parts [disk]",       "List partitions and volumes",        cmd_parts},
+    {"mklabel",  "mklabel <disk> mbr|gpt", "New partition table (erases)",   cmd_mklabel},
+    {"mkpart",   "mkpart <disk> <size|rest> <type>", "Create a partition",   cmd_mkpart},
+    {"rmpart",   "rmpart <partition>", "Delete a partition",                 cmd_rmpart},
+    {"format",   "format <part> fat16|fat32 [label]", "Format a partition",  cmd_format},
     {"color",    "color <fg> [bg]",    "Set text colour",                    cmd_color},
     {"history",  "history",            "Show recent commands",               cmd_history},
     {"date",     "date",               "Show date and time",    cmd_date},

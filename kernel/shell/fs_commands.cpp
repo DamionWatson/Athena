@@ -1,10 +1,10 @@
 // File system shell commands: ls cd pwd cat mkdir rmdir rm cp mv touch write append df.
 #include "shell.h"
-#include "../fs/fat16.h"
+#include "../fs/vfs.h"
+#include "../fs/volumes.h"
 #include "../fs/path.h"
 #include "../lib/console.h"
 #include "../lib/string.h"
-#include "../drivers/ata.h"
 #include "../drivers/vga.h"
 
 namespace {
@@ -66,14 +66,15 @@ int cmd_ls(int argc, char** argv) {
         const auto& e = items[i];
         if (e.is_dir) {
             console::set_color(vga::LIGHT_BLUE, normal >> 4);
-            console::printf("%-12s", e.name);
+            console::printf("%-24s", e.name);
             console::set_color(normal & 0x0F, normal >> 4);
-            console::write("    <DIR>");
+            console::write("     <DIR>");
         } else {
-            console::printf("%-12s %8u", e.name, e.size);
+            console::printf("%-24s %9u", e.name, e.size);
             ++files; bytes += e.size;
         }
-        console::printf("  %04u-%02u-%02u %02u:%02u\n", e.year, e.month, e.day, e.hour, e.minute);
+        if (e.year) console::printf("  %04u-%02u-%02u %02u:%02u", e.year, e.month, e.day, e.hour, e.minute);
+        console::putc('\n');
     }
     console::printf("%u file(s), %u bytes%s\n", files, bytes, ctx.truncated ? " (list truncated)" : "");
     delete[] items;
@@ -266,16 +267,20 @@ static int write_or_append(int argc, char** argv, bool append) {
 int cmd_write(int argc, char** argv) { return write_or_append(argc, argv, false); }
 int cmd_append(int argc, char** argv) { return write_or_append(argc, argv, true); }
 
+static void df_line(const char* mount_point, const fs::Info& info) {
+    console::printf("%-14s %-6s %-12.12s %9u %9u %9u%s\n", mount_point, info.type, info.label[0] ? info.label : "-",
+                    info.total_kb, info.total_kb - info.free_kb, info.free_kb, info.read_only ? "  (read-only)" : "");
+}
+
 int cmd_df(int, char**) {
-    fs::Info info;
-    int r = fs::info(&info);
-    if (r) { console::printf("df: %s\n", fs::strerror(r)); return 1; }
-    uint32_t kb_per = info.cluster_bytes / 1024;
-    console::printf("Disk     : %s, %u MiB\n", ata::model(), ata::sector_count() / 2048);
-    console::printf("Volume   : %s (FAT16, partition at sector %u, %u-byte clusters)\n",
-                    info.label, info.part_lba, info.cluster_bytes);
-    console::printf("Size     : %u KiB\n", info.total_clusters * kb_per);
-    console::printf("Used     : %u KiB\n", (info.total_clusters - info.free_clusters) * kb_per);
-    console::printf("Free     : %u KiB\n", info.free_clusters * kb_per);
+    console::printf("%-14s %-6s %-12s %9s %9s %9s\n", "Mounted on", "Type", "Label", "Size KiB", "Used KiB", "Free KiB");
+    for (int i = 0; i < fs::mount_count(); ++i) {
+        const fs::Mount* m = fs::mount_at(i);
+        fs::Info info;
+        if (m->fs->info(&info) != fs::OK) continue;
+        char mp[24];
+        if (m->name[0]) ksnprintf(mp, sizeof(mp), "/mnt/%s", m->name); else mp[0] = '/', mp[1] = 0;
+        df_line(mp, info);
+    }
     return 0;
 }

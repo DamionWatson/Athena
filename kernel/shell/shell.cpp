@@ -70,16 +70,17 @@ void read_line(char* buf) {
     }
 }
 
-// Split a line into arguments in place. Supports "double quoted" strings.
+// Split a line into arguments in place. Supports "double" and 'single' quoted strings.
 int tokenize(char* line, char** argv) {
     int argc = 0;
     char* p = line;
     while (*p && argc < shell::MAX_ARGS) {
         while (*p == ' ' || *p == '\t') ++p;
         if (!*p) break;
-        if (*p == '"') {
+        if (*p == '"' || *p == '\'') {
+            char quote = *p;
             argv[argc++] = ++p;
-            while (*p && *p != '"') ++p;
+            while (*p && *p != quote) ++p;
         } else {
             argv[argc++] = p;
             while (*p && *p != ' ' && *p != '\t') ++p;
@@ -110,6 +111,14 @@ const char* cwd() { return current_dir; }
 void set_cwd(const char* p) {
     strncpy(current_dir, p, path::MAX - 1);
     current_dir[path::MAX - 1] = 0;
+}
+
+bool confirm(const char* question) {
+    char answer[MAX_LINE];
+    console::write(question);
+    console::write(" Type 'yes' to continue: ");
+    read_line(answer);
+    return !strcmp(answer, "yes");
 }
 
 bool resolve(const char* input, char* out) {

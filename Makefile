@@ -17,7 +17,7 @@ CXX_SRCS := $(shell find kernel -name '*.cpp')
 ASM_SRCS := $(shell find kernel -name '*.asm')
 OBJS     := $(patsubst %.asm,$(BUILD)/%.o,$(ASM_SRCS)) $(patsubst %.cpp,$(BUILD)/%.o,$(CXX_SRCS))
 
-.PHONY: all run run-serial test clean
+.PHONY: all run run-serial test test-storage clean
 
 all: $(BUILD)/textos.img
 
@@ -52,6 +52,13 @@ run-serial: $(BUILD)/textos.img     # headless: use the shell from this terminal
 
 test: $(BUILD)/textos.img
 	$(PYTHON) tools/test_os.py $<
+
+# Storage tests with extra FAT32/NTFS/GPT/AHCI disks (Linux; needs mtools, dosfstools, ntfs-3g, gdisk)
+$(BUILD)/testdisks/mbr.img: tools/mktestdisks.py
+	$(PYTHON) tools/mktestdisks.py $(BUILD)/testdisks
+
+test-storage: $(BUILD)/textos.img $(BUILD)/testdisks/mbr.img
+	$(PYTHON) tools/test_os.py $< --testdisks $(BUILD)/testdisks
 
 clean:
 	rm -rf $(BUILD)

@@ -26,13 +26,13 @@ from fsutil import open_fs  # noqa: E402
 
 
 class Machine:
-    def __init__(self, image, qemu, snapshot=False):
+    def __init__(self, image, qemu, snapshot=False, extra=()):
         self.tmp = tempfile.mkdtemp(prefix="textos-")
         self.monitor_path = os.path.join(self.tmp, "monitor.sock")
         self.proc = subprocess.Popen(
             [qemu, "-drive", f"format=raw,file={image}", "-display", "none",
              "-serial", "stdio", "-monitor", f"unix:{self.monitor_path},server,nowait",
-             "-no-reboot", "-m", "64"] + (["-snapshot"] if snapshot else []),
+             "-no-reboot", "-m", "64"] + (["-snapshot"] if snapshot else []) + list(extra),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.output = ""
         self.lock = threading.Lock()
@@ -71,6 +71,15 @@ class Machine:
             self.proc.stdin.flush()
             time.sleep(0.002)
 
+    def confirm(self, command, answer="yes", timeout=60.0):
+        """Run a command that asks for confirmation, answer it, return the output."""
+        with self.lock:
+            start = len(self.output)
+        self.send(command + "\r")
+        self.wait_for("continue: ", 10, start)
+        out = self.run(answer, timeout)
+        return out
+
     def run(self, command, timeout=10.0):
         """Type a command, wait for the next prompt, return its output."""
         with self.lock:
@@ -108,11 +117,145 @@ class Machine:
         self.proc.wait()
 
 
+PATTERN = lambda n: bytes((i * 7 + i // 251) & 0xFF for i in range(n))  # noqa: E731
+
+
+def extract(image, start, count, out):
+    with open(image, "rb") as f, open(out, "wb") as g:
+        f.seek(start * 512)
+        g.write(f.read(count * 512))
+
+
+def storage_tests(args, work):
+    """Extra disks: hd1 = MBR (FAT32 + NTFS), sd0 = GPT on AHCI (FAT32 + FAT16), hd2 = blank."""
+    passed = failed = 0
+
+    def check(name, cond, detail=""):
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  PASS  {name}")
+        else:
+            failed += 1
+            print(f"  FAIL  {name}\n{detail}")
+
+    disks = {}
+    for name in ("mbr", "gpt", "blank"):
+        disks[name] = os.path.join(work, f"{name}.img")
+        shutil.copy(os.path.join(args.testdisks, f"{name}.img"), disks[name])
+    boot = os.path.join(work, "boot2.img")
+    shutil.copy(args.image, boot)
+    extra = ["-drive", f"format=raw,file={disks['mbr']},index=1,media=disk",
+             "-drive", f"format=raw,file={disks['blank']},index=2,media=disk",
+             "-device", "ahci,id=ahci",
+             "-drive", f"id=s0,file={disks['gpt']},if=none,format=raw",
+             "-device", "ide-hd,drive=s0,bus=ahci.0"]
+    m = Machine(boot, args.qemu, extra=extra)
+    try:
+        m.wait_for(PROMPT, timeout=20)
+        out = m.run("disks")
+        check("finds IDE and AHCI disks", all(x in out for x in ("hd0", "hd1", "hd2", "sd0")), out)
+        out = m.run("parts")
+        check("reads MBR and GPT partitions",
+              all(x in out for x in ("hd1p1", "hd1p2", "sd0p1", "sd0p2", "GPT", "Basic data")), out)
+        check("auto-mounts FAT32, NTFS, FAT16",
+              all(x in m.output for x in ("FAT32 volume on hd1p1", "NTFS volume on hd1p2", "FAT16 volume on sd0p2")),
+              m.output[:900])
+        out = m.run("ls /mnt")
+        check("/mnt lists volumes", all(x in out for x in ("hd1p1", "hd1p2", "sd0p1", "sd0p2")), out)
+
+        # FAT32
+        out = m.run("cat '/mnt/hd1p1/Long File Name.txt'")
+        check("FAT32 long file name", out == "long names work\n", repr(out))
+        m.run("mkdir /mnt/hd1p1/notes")
+        m.run("write /mnt/hd1p1/notes/a.txt written on fat32")
+        out = m.run("cat /mnt/hd1p1/notes/a.txt")
+        check("FAT32 mkdir + write", out == "written on fat32\n", repr(out))
+        m.run("rm '/mnt/hd1p1/Long File Name.txt'")
+
+        # NTFS
+        out = m.run("ls /mnt/hd1p2")
+        check("NTFS root listing", all(x in out for x in ("Documents", "many", "big.bin", "readme.txt")), out)
+        out = m.run('cat "/mnt/hd1p2/Documents/Report 2026.txt"')
+        check("NTFS file in subdirectory", out == "Quarterly report\nLine two\n", repr(out))
+        out = m.run("ls /mnt/hd1p2/many", timeout=20)
+        check("NTFS large directory (index allocation)", "80 file(s)" in out and "file079.txt" in out, out[-300:])
+        out = m.run("cat /mnt/hd1p2/many/file042.txt")
+        check("NTFS lookup in large directory", out == "file number 42\n", repr(out))
+        out = m.run("write /mnt/hd1p2/x.txt no")
+        check("NTFS is read-only", "read-only" in out, out)
+        m.run("cp /mnt/hd1p2/big.bin /mnt/hd1p1/copy.bin", timeout=30)
+        out = m.run("ls /mnt/hd1p1")
+        check("copy 1 MiB NTFS -> FAT32", re.search(r"copy\.bin\s+1048576", out) is not None, out)
+        out = m.run("df")
+        check("df shows all volumes", all(x in out for x in ("NTFS", "WINDATA", "USBDATA", "GPTVOL")), out)
+
+        # AHCI / GPT
+        m.run("write /mnt/sd0p1/sata.txt hello over AHCI")
+        out = m.run("cat /mnt/sd0p1/sata.txt")
+        check("AHCI disk read/write", out == "hello over AHCI\n", repr(out))
+        out = m.run("mv /mnt/sd0p1/sata.txt /mnt/sd0p2")
+        out = m.run("ls /mnt/sd0p2")
+        check("move between volumes", "sata.txt" in out and "small.txt" in out, out)
+
+        # Partitioning and formatting the blank disk
+        out = m.run("format hd0p1 fat16")
+        check("refuses to touch the boot disk", "will not change" in out, out)
+        out = m.confirm("mklabel hd2 gpt", answer="no")
+        check("confirmation can cancel", "Cancelled" in out, out)
+        out = m.confirm("mklabel hd2 gpt")
+        check("mklabel gpt", "empty GPT" in out, out)
+        out = m.run("mkpart hd2 40M fat32")
+        check("mkpart on GPT", "Created hd2p1 (40 MiB)" in out, out)
+        out = m.run("mkpart hd2 rest fat16")
+        check("mkpart rest", "Created hd2p2" in out, out)
+        out = m.confirm("format hd2p1 fat32 NEWVOL", timeout=60)
+        check("format FAT32", "is FAT32, mounted at /mnt/hd2p1" in out, out)
+        out = m.confirm("format hd2p2 fat16 SECOND", timeout=60)
+        check("format FAT16", "is FAT16, mounted at /mnt/hd2p2" in out, out)
+        m.run("write /mnt/hd2p1/fresh.txt made by TextOS")
+        out = m.confirm("rmpart hd2p2")
+        check("rmpart", "Deleted hd2p2" in out, out)
+        out = m.run("parts hd2")
+        check("partition list after rmpart", "hd2p1" in out and "hd2p2" not in out, out)
+
+        m.send("shutdown\r")
+        m.proc.wait(timeout=10)
+    except (AssertionError, subprocess.TimeoutExpired) as e:
+        failed += 1
+        print(f"  FAIL  {e}")
+    finally:
+        m.close()
+
+    # Host-side checks of what TextOS wrote.
+    part = os.path.join(work, "part.img")
+    have_fsck = shutil.which("fsck.fat") is not None
+    have_mtools = shutil.which("mcopy") is not None
+    if have_fsck and have_mtools:
+        extract(disks["mbr"], 2048, 98304, part)
+        r = subprocess.run(["fsck.fat", "-n", part], capture_output=True, text=True)
+        check("host: FAT32 written by TextOS is clean (fsck.fat)", r.returncode == 0, r.stdout + r.stderr)
+        got = subprocess.run(["mcopy", "-n", "-i", part, "::/copy.bin", "-"], capture_output=True).stdout
+        check("host: copied file content is identical", got == PATTERN(1024 * 1024), len(got))
+        listing = subprocess.run(["mdir", "-i", part, "::"], capture_output=True, text=True).stdout
+        check("host: long-name file deleted cleanly", "Long File" not in listing, listing)
+        extract(disks["blank"], 2048, 81920, part)
+        r = subprocess.run(["fsck.fat", "-n", part], capture_output=True, text=True)
+        check("host: FAT32 formatted by TextOS is clean", r.returncode == 0, r.stdout + r.stderr)
+        got = subprocess.run(["mtype", "-i", part, "::/fresh.txt"], capture_output=True, text=True).stdout
+        check("host: reads file on TextOS-formatted volume", got == "made by TextOS\n", repr(got))
+    if shutil.which("sgdisk"):
+        r = subprocess.run(["sgdisk", "-v", disks["blank"]], capture_output=True, text=True)
+        check("host: GPT written by TextOS verifies (sgdisk -v)", "No problems found" in r.stdout, r.stdout)
+    return passed, failed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
     ap.add_argument("--qemu", default="qemu-system-i386")
     ap.add_argument("--screenshot")
+    ap.add_argument("--testdisks", help="directory from tools/mktestdisks.py: also run the storage tests")
     args = ap.parse_args()
 
     # Work on a copy: the tests write to the disk.
@@ -191,7 +334,7 @@ def main():
         check("crash asks for confirmation", "--yes" in out, out)
 
         # --- milestone 3: disk and FAT16 ---
-        check("FAT16 volume mounted at boot", "FAT16 volume TEXTOS mounted" in m.output, m.output[:600])
+        check("FAT16 boot volume mounted at /", "FAT16 volume on hd0p1 mounted at /" in m.output, m.output[:600])
         out = m.run("ls")
         check("ls shows files from the build", all(x in out for x in ("docs", "notes", "readme.txt")), out)
         out = m.run("cat readme.txt")
@@ -234,7 +377,7 @@ def main():
         out = m.run("cat nothere.txt")
         check("missing file error", "no such file" in out, out)
         out = m.run("df")
-        check("df shows free space", "Free" in out and "TEXTOS" in out, out)
+        check("df shows free space", "Free KiB" in out and "TEXTOS" in out, out)
 
         if args.screenshot:
             m.run("clear")
@@ -270,6 +413,11 @@ def main():
             check("fsck.fat finds no errors", r.returncode == 0, r.stdout + r.stderr)
     except Exception as e:  # noqa: BLE001
         check("host-side image check", False, repr(e))
+
+    if args.testdisks:
+        p, f = storage_tests(args, work)
+        passed += p
+        failed += f
 
     # A CPU exception must show the panic screen (needs a fresh machine: it halts).
     m = Machine(args.image, args.qemu, snapshot=True)
