@@ -1,0 +1,18 @@
+files [folder]
+
+Two-pane file explorer. Both panes start in the folder given (or the
+current one); Tab switches between them. Copy and move go from the
+active pane to the folder shown in the other pane.
+
+  Enter      open a folder, or edit a file    Backspace  parent folder
+  Space      mark / unmark (Ins too)          *          invert marks
+  F2  r      rename                           F3  v      view
+  F4  e      edit                             F5  c      copy
+  F6  m      move                             F7  n      new folder
+  F8  d Del  delete (asks first)              F9  f      new file
+  g          go to a folder                   =   other pane, same folder
+  Ctrl+R     refresh                          F1  ?      key list
+  F10 q Esc  quit: the shell continues in the active pane's folder
+
+Copy, move and delete work on whole folders. Over a serial terminal
+the letter keys do the same as the function keys.

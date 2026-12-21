@@ -1,0 +1,3 @@
+date
+
+Shows the date and time from the PC's real-time clock.

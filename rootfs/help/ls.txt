@@ -1,0 +1,5 @@
+ls [path]
+
+Lists a folder: folders first, then files, with sizes and dates.
+With no path it lists the current folder. 'ls file.txt' shows one file.
+Long listings: ls /docs | more

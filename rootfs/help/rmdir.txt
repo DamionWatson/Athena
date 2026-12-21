@@ -1,0 +1,3 @@
+rmdir <folder>...
+
+Removes empty folders. To remove a folder and its contents use 'rm -r'.

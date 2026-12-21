@@ -1,0 +1,3 @@
+mkdir <folder>...
+
+Creates folders. New names must fit 8.3 (e.g. PROJECTS, NOTES.OLD).

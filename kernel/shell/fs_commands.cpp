@@ -3,6 +3,9 @@
 #include "../fs/vfs.h"
 #include "../fs/volumes.h"
 #include "../apps/editor.h"
+#include "../apps/files.h"
+#include "../fs/tree.h"
+#include "pager.h"
 #include "../fs/path.h"
 #include "../lib/console.h"
 #include "../lib/string.h"
@@ -156,10 +159,32 @@ static int remove_checked(const char* cmd, const char* arg, bool want_dir) {
     return r ? fail(cmd, p, r) : 0;
 }
 
+// rm -r: delete a directory and everything in it (asks first).
+static int remove_recursive(const char* arg) {
+    char p[path::MAX];
+    if (!shell::resolve(arg, p)) return 1;
+    if (!strcmp(p, "/") || !strcmp(p, "/mnt") || (!strncmp(p, "/mnt/", 5) && !strchr(p + 5, '/')))
+        return fail("rm", p, fs::ERR_INVALID);
+    fs::TreeStats st;
+    int r = fs::measure_tree(p, &st);
+    if (r) return fail("rm", p, r);
+    if (st.dirs) {
+        char q[160];
+        ksnprintf(q, sizeof(q), "Delete %s with %u folder(s) and %u file(s)?", p, st.dirs, st.files);
+        if (!shell::confirm(q)) { console::write("Nothing deleted.\n"); return 1; }
+    }
+    r = fs::remove_tree(p);
+    if (fs::is_within(shell::cwd(), p)) shell::set_cwd("/");
+    return r ? fail("rm", p, r) : 0;
+}
+
 int cmd_rm(int argc, char** argv) {
-    if (!need_args(argc, 2, "rm <file>...")) return 1;
+    bool recursive = argc > 1 && !strcmp(argv[1], "-r");
+    int first = recursive ? 2 : 1;
+    if (!need_args(argc, first + 1, "rm [-r] <file>...")) return 1;
     int status = 0;
-    for (int i = 1; i < argc; ++i) status |= remove_checked("rm", argv[i], false);
+    for (int i = first; i < argc; ++i)
+        status |= recursive ? remove_recursive(argv[i]) : remove_checked("rm", argv[i], false);
     return status;
 }
 
@@ -171,9 +196,28 @@ int cmd_rmdir(int argc, char** argv) {
 }
 
 int cmd_cp(int argc, char** argv) {
-    if (!need_args(argc, 3, "cp <file> <dest>")) return 1;
+    bool recursive = argc > 1 && !strcmp(argv[1], "-r");
+    if (recursive) { --argc; ++argv; }
+    if (!need_args(argc, 3, "cp [-r] <source> <dest>")) return 1;
     char src[path::MAX], dst[path::MAX];
     if (!shell::resolve(argv[1], src) || !shell::resolve(argv[2], dst)) return 1;
+    fs::DirEntry sst;
+    int sr = fs::stat(src, &sst);
+    if (sr) return fail("cp", src, sr);
+    if (sst.is_dir) {
+        if (!recursive) { console::printf("cp: %s: is a directory (use cp -r)\n", src); return 1; }
+        fs::DirEntry dst_st;
+        if (fs::stat(dst, &dst_st) == fs::OK && dst_st.is_dir) {
+            char joined[path::MAX];
+            if (!path::join(dst, path::basename(src), joined)) return fail("cp", dst, fs::ERR_INVALID);
+            strcpy(dst, joined);
+        }
+        fs::TreeStats stats;
+        int r = fs::copy_tree(src, dst, true, nullptr, nullptr, &stats);
+        if (r) return fail("cp", src, r);
+        console::printf("Copied %u folder(s), %u file(s), %u bytes\n", stats.dirs, stats.files, stats.bytes);
+        return 0;
+    }
     fs::DirEntry st;
     if (fs::stat(dst, &st) == fs::OK && st.is_dir) {      // copy into a directory
         char joined[path::MAX];
@@ -298,4 +342,23 @@ int cmd_view(int argc, char** argv) {
     char p[path::MAX];
     if (!shell::resolve(argv[1], p)) return 1;
     return editor::run(p, true);
+}
+
+int cmd_files(int argc, char** argv) {
+    char p[path::MAX];
+    if (!shell::resolve(argc > 1 ? argv[1] : ".", p)) return 1;
+    return files::run(p);
+}
+
+int cmd_more(int argc, char** argv) {
+    if (!need_args(argc, 2, "more <file>   (or: <command> | more)")) return 1;
+    char p[path::MAX];
+    if (!shell::resolve(argv[1], p)) return 1;
+    char* data;
+    uint32_t size;
+    int r = fs::read_file(p, &data, &size);
+    if (r) return fail("more", p, r);
+    pager::show(data, size);
+    delete[] data;
+    return 0;
 }

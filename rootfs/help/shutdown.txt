@@ -1,0 +1,3 @@
+shutdown
+
+Powers off (in QEMU, VirtualBox and Bochs) or halts the CPU.

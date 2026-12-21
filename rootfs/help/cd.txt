@@ -1,0 +1,4 @@
+cd [folder]
+
+Changes the current folder. 'cd' alone goes to /, 'cd ..' goes up one.
+The prompt shows where you are. Other volumes are under /mnt.

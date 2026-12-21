@@ -1,0 +1,3 @@
+rmpart <partition>
+
+Deletes a partition (e.g. hd1p2). Asks you to type 'yes'.

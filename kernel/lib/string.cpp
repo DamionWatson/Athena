@@ -84,3 +84,23 @@ bool parse_uint(const char* s, uint32_t* out) {
     *out = v;
     return true;
 }
+
+extern "C" char* strcat(char* dst, const char* src) {
+    strcpy(dst + strlen(dst), src);
+    return dst;
+}
+
+extern "C" char* strchr(const char* s, int c) {
+    for (;; ++s) {
+        if (*s == static_cast<char>(c)) return const_cast<char*>(s);
+        if (!*s) return nullptr;
+    }
+}
+
+extern "C" char* strrchr(const char* s, int c) {
+    const char* last = nullptr;
+    for (;; ++s) {
+        if (*s == static_cast<char>(c)) last = s;
+        if (!*s) return const_cast<char*>(last);
+    }
+}

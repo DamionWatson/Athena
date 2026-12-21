@@ -1,0 +1,4 @@
+format <partition> fat16|fat32 [label]
+
+Creates an empty FAT file system on a partition and mounts it under /mnt.
+Everything on the partition is lost. Asks you to type 'yes'.

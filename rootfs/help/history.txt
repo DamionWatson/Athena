@@ -1,0 +1,3 @@
+history
+
+Lists the last 16 commands. Up and Down recall them at the prompt.

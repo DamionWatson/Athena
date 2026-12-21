@@ -1,0 +1,3 @@
+touch <file>...
+
+Creates empty files, or updates the time of files that exist.

@@ -1,0 +1,4 @@
+rm [-r] <file>...
+
+Deletes files. With -r it also deletes folders and everything in them,
+after asking you to type 'yes'. Volume roots (/, /mnt/...) are refused.

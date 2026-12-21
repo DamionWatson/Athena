@@ -1,0 +1,4 @@
+mv <source> <dest>
+
+Moves or renames a file or folder. If dest is a folder the source moves
+into it. Files can move between volumes.

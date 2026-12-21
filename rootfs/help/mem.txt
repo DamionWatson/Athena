@@ -1,0 +1,3 @@
+mem
+
+Shows the installed memory and how much of the kernel heap is in use.

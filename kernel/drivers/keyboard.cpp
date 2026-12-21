@@ -2,6 +2,7 @@
 #include "serial.h"
 #include "../include/io.h"
 #include "../arch/interrupts.h"
+#include "timer.h"
 
 namespace {
 
@@ -55,32 +56,54 @@ int translate(uint8_t sc) {
     return c;
 }
 
-// Serial input arrives as a byte stream; decode VT100 escapes for arrows etc.
-int esc_state = 0;
+// Serial input arrives as a byte stream; decode VT100/xterm escapes for arrows,
+// Home/End, PgUp/PgDn, Insert/Delete and F1-F10. A lone Esc is reported once no
+// further byte follows it within ESC_WAIT_MS (see input::poll).
+constexpr uint32_t ESC_WAIT_MS = 40;
+int esc_state = 0;            // 0 none, 1 got ESC, 2 got ESC [ (CSI), 3 got ESC O (SS3)
+int esc_param = 0;
+uint32_t esc_time = 0;
+
+int csi_tilde(int n) {
+    switch (n) {
+        case 1: case 7: return KEY_HOME;   case 4: case 8: return KEY_END;
+        case 2: return KEY_INSERT;         case 3: return KEY_DELETE;
+        case 5: return KEY_PGUP;           case 6: return KEY_PGDN;
+        case 11: return KEY_F1; case 12: return KEY_F2; case 13: return KEY_F3; case 14: return KEY_F4;
+        case 15: return KEY_F5; case 17: return KEY_F6; case 18: return KEY_F7; case 19: return KEY_F8;
+        case 20: return KEY_F9; case 21: return KEY_F10;
+        default: return KEY_NONE;
+    }
+}
+
+int csi_final(char c) {
+    switch (c) {
+        case 'A': return KEY_UP;    case 'B': return KEY_DOWN;
+        case 'C': return KEY_RIGHT; case 'D': return KEY_LEFT;
+        case 'H': return KEY_HOME;  case 'F': return KEY_END;
+        case 'P': return KEY_F1;    case 'Q': return KEY_F2;
+        case 'R': return KEY_F3;    case 'S': return KEY_F4;
+        default: return KEY_NONE;
+    }
+}
+
 int serial_translate(char ch) {
     uint8_t c = static_cast<uint8_t>(ch);
     if (esc_state == 1) {
-        if (c == '[' || c == 'O') { esc_state = 2; return KEY_NONE; }
-        esc_state = 0; return KEY_ESC;
+        if (c == '[') { esc_state = 2; esc_param = 0; return KEY_NONE; }
+        if (c == 'O') { esc_state = 3; return KEY_NONE; }
+        esc_state = 0;
+        if (c == 27) { esc_state = 1; esc_time = timer::ticks(); }
+        return KEY_ESC;           // Esc followed by an ordinary key: the key is dropped
     }
     if (esc_state == 2) {
+        if (c >= '0' && c <= '9') { esc_param = esc_param * 10 + (c - '0'); return KEY_NONE; }
+        if (c == ';') return KEY_NONE;                       // modifiers are ignored
         esc_state = 0;
-        switch (c) {
-            case 'A': return KEY_UP;   case 'B': return KEY_DOWN;
-            case 'C': return KEY_RIGHT; case 'D': return KEY_LEFT;
-            case 'H': return KEY_HOME;  case 'F': return KEY_END;
-            case '3': esc_state = 3; return KEY_NONE;   // ESC [ 3 ~ = Delete
-            case '5': esc_state = 4; return KEY_NONE;   // PgUp
-            case '6': esc_state = 5; return KEY_NONE;   // PgDn
-            default: return KEY_NONE;
-        }
+        return c == '~' ? csi_tilde(esc_param) : csi_final(static_cast<char>(c));
     }
-    if (esc_state >= 3) {
-        int k = esc_state == 3 ? KEY_DELETE : esc_state == 4 ? KEY_PGUP : KEY_PGDN;
-        esc_state = 0;
-        return c == '~' ? k : KEY_NONE;
-    }
-    if (c == 27) { esc_state = 1; return KEY_NONE; }
+    if (esc_state == 3) { esc_state = 0; return csi_final(static_cast<char>(c)); }
+    if (c == 27) { esc_state = 1; esc_time = timer::ticks(); return KEY_NONE; }
     if (c == '\r' || c == '\n') return KEY_ENTER;
     if (c == 0x7F || c == 0x08) return KEY_BACKSPACE;
     return c;
@@ -114,6 +137,8 @@ void init() {
     interrupts::set_irq_handler(1, on_irq);
 }
 
+void service() { on_irq(nullptr); }
+
 int poll() {
     if (q_tail == q_head) return KEY_NONE;
     int k = queue[q_tail % QUEUE_SIZE];
@@ -132,6 +157,7 @@ int poll() {
         k = serial_translate(serial::read_char());
         if (k != KEY_NONE) return k;
     }
+    if (esc_state == 1 && timer::ticks() - esc_time >= ESC_WAIT_MS) { esc_state = 0; return KEY_ESC; }
     return KEY_NONE;
 }
 

@@ -1,0 +1,3 @@
+disks
+
+Lists the disks TextOS found, with model and size. See 'help storage'.

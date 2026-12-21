@@ -1,0 +1,5 @@
+more <file>
+<command> | more
+
+Shows text a screen at a time, at the prompt instead of full screen.
+At -- More --: Space next page, Enter next line, q quit.

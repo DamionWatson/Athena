@@ -1,0 +1,9 @@
+edit [file]
+
+Full-screen text editor. The file is created when you first save it.
+  ^S save        ^W save as       ^O open another file
+  ^X or ^Q exit (asks if there are unsaved changes)
+  ^F find        ^N or F3 find next        ^G go to line
+  ^K cut line    ^U paste         ^A / ^E start / end of line
+  Arrows, Home, End, PgUp, PgDn move. Tab inserts spaces.
+Files on read-only volumes (NTFS) open but cannot be saved in place.

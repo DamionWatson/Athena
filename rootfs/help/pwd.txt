@@ -1,0 +1,3 @@
+pwd
+
+Prints the current folder.

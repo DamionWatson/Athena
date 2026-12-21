@@ -1,0 +1,15 @@
+Command lines
+
+Words are separated by spaces. Put a name with spaces in quotes:
+  cat "my notes.txt"      or      cat 'my notes.txt'
+
+Paths: /docs/about.txt is absolute, docs/about.txt is relative to the
+current folder, .. is the parent folder and . is the current one.
+
+Output paging and redirection:
+  ls /docs | more         show the output a screen at a time
+  ls > list.txt           save the output in a file (replaces it)
+  date >> log.txt         add the output to the end of a file
+
+At a -- More -- prompt: Space shows the next page, Enter the next line,
+and q stops.

@@ -11,6 +11,8 @@
 #include "fs/volumes.h"
 #include "drivers/ata.h"
 #include "drivers/ahci.h"
+#include "drivers/biosdisk.h"
+#include "arch/bios.h"
 #include "block/blockdev.h"
 #include "version.h"
 
@@ -54,6 +56,7 @@ void banner(uint32_t boot_drive) {
 extern "C" void kmain(uint32_t boot_drive) {
     serial::init();
     console::init();
+    bios::init();                     // real-mode BIOS calls (before the PIC is remapped)
     interrupts::init();               // GDT, IDT, CPU exception handlers, PIC
     heap::init(HEAP_START, heap_size());
     timer::init();                    // IRQ0, 1000 Hz
@@ -61,6 +64,8 @@ extern "C" void kmain(uint32_t boot_drive) {
     interrupts::enable();
     ata::init();                      // IDE disks -> hd0..hd3
     ahci::init();                     // SATA disks -> sd0, sd1, ...
+    if (!volumes::boot_disk_present())    // booted from a disk we have no driver for (USB):
+        biosdisk::init(static_cast<uint8_t>(boot_drive));   // use the BIOS -> bd0
     volumes::init();                  // partitions -> file systems -> mounts
     banner(boot_drive);
     shell::run();

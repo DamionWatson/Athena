@@ -1,0 +1,12 @@
+Keys at the shell prompt
+
+  Tab          complete a command, file or folder name
+  Tab Tab      list every possible completion
+  Up / Down    go through recent commands (see 'history')
+  Backspace    delete the last character
+  Ctrl+C       cancel the line you are typing
+  Ctrl+L       clear the screen
+
+Full-screen programs have their own keys:
+  files        F1 or ? shows them
+  edit, view   the bottom line shows them; ^X leaves the editor, q leaves view

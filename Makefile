@@ -25,6 +25,12 @@ $(BUILD)/boot.bin: boot/boot.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f bin $< -o $@
 
+$(BUILD)/bios16.bin: boot/bios16.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f bin $< -o $@
+
+$(BUILD)/kernel/arch/bios_blob.o: $(BUILD)/bios16.bin
+
 $(BUILD)/%.o: %.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf32 $< -o $@

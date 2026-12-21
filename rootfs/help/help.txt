@@ -1,0 +1,8 @@
+help [command|topic]
+
+With no argument, lists every command with a one-line description.
+'help <command>' shows how to use a command, and 'help topics' lists
+the longer guides (keys, shell, storage, usb).
+
+Help pages are text files in /help on the boot disk. You can read or
+change them like any other file, e.g. 'edit /help/ls.txt'.

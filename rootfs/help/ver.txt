@@ -1,0 +1,3 @@
+ver
+
+Shows the TextOS version and the milestone it was built at.

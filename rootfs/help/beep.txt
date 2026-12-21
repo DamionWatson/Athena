@@ -1,0 +1,3 @@
+beep [hz] [ms]
+
+Plays a tone on the PC speaker (default 880 Hz for 200 ms).
