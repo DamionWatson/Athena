@@ -14,6 +14,7 @@ int cmd_cat(int, char**);   int cmd_mkdir(int, char**); int cmd_rmdir(int, char*
 int cmd_rm(int, char**);    int cmd_cp(int, char**);    int cmd_mv(int, char**);
 int cmd_touch(int, char**); int cmd_write(int, char**); int cmd_append(int, char**);
 int cmd_df(int, char**);
+int cmd_edit(int, char**);  int cmd_view(int, char**);
 int cmd_disks(int, char**); int cmd_parts(int, char**); int cmd_mklabel(int, char**);
 int cmd_mkpart(int, char**); int cmd_rmpart(int, char**); int cmd_format(int, char**);
 
@@ -154,6 +155,8 @@ const Command commands[] = {
     {"cd",       "cd [dir]",           "Change directory", cmd_cd},
     {"pwd",      "pwd",                "Show current directory",        cmd_pwd},
     {"cat",      "cat <file>...",      "Show file contents",                 cmd_cat},
+    {"edit",     "edit [file]",        "Full-screen text editor",            cmd_edit},
+    {"view",     "view <file>",        "Read a file page by page",           cmd_view},
     {"write",    "write <file> [text]","Write text to a file",  cmd_write},
     {"append",   "append <file> <text>","Add a line to a file",      cmd_append},
     {"touch",    "touch <file>...",    "Create file / update its time", cmd_touch},

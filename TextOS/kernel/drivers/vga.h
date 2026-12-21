@@ -11,7 +11,7 @@ enum Color : uint8_t {
     DARK_GREY, LIGHT_BLUE, LIGHT_GREEN, LIGHT_CYAN, LIGHT_RED, LIGHT_MAGENTA, YELLOW, WHITE
 };
 
-inline uint8_t attr(uint8_t fg, uint8_t bg) { return static_cast<uint8_t>(fg | (bg << 4)); }
+constexpr uint8_t attr(uint8_t fg, uint8_t bg) { return static_cast<uint8_t>(fg | (bg << 4)); }
 
 void init();
 void clear(uint8_t attribute);

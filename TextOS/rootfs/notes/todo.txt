@@ -1,2 +1,2 @@
-- milestone 4: text editor
 - milestone 5: file explorer
+- milestone 6: polish (tab completion, paging, USB boot test)

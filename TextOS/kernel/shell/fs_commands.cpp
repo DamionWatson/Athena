@@ -2,6 +2,7 @@
 #include "shell.h"
 #include "../fs/vfs.h"
 #include "../fs/volumes.h"
+#include "../apps/editor.h"
 #include "../fs/path.h"
 #include "../lib/console.h"
 #include "../lib/string.h"
@@ -283,4 +284,18 @@ int cmd_df(int, char**) {
         df_line(mp, info);
     }
     return 0;
+}
+
+int cmd_edit(int argc, char** argv) {
+    if (argc < 2) return editor::run(nullptr, false);
+    char p[path::MAX];
+    if (!shell::resolve(argv[1], p)) return 1;
+    return editor::run(p, false);
+}
+
+int cmd_view(int argc, char** argv) {
+    if (!need_args(argc, 2, "view <file>")) return 1;
+    char p[path::MAX];
+    if (!shell::resolve(argv[1], p)) return 1;
+    return editor::run(p, true);
 }
