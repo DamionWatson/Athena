@@ -1,0 +1,4 @@
+mklabel <disk> mbr|gpt
+
+Writes a new, empty partition table, which erases the disk's partitions.
+Asks you to type 'yes'. The boot disk cannot be changed.

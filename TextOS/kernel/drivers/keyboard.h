@@ -16,6 +16,7 @@ constexpr int KEY_CTRL(char c) { return c & 0x1F; }   // Ctrl+letter -> 1..26
 namespace keyboard {
 void init();
 int poll();           // returns KEY_NONE if no key is waiting
+void service();       // read a byte the controller is holding (after a BIOS call)
 }
 
 // Unified input: keyboard first, then serial (with ANSI escape decoding).

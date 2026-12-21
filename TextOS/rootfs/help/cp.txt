@@ -1,0 +1,5 @@
+cp [-r] <source> <dest>
+
+Copies a file. If dest is a folder the copy keeps its name. With -r it
+copies a whole folder. Copying between volumes works, e.g.
+  cp -r /mnt/hd1p1/photos /backup

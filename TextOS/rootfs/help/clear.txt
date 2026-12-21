@@ -1,0 +1,3 @@
+clear
+
+Clears the screen. Ctrl+L at the prompt does the same.

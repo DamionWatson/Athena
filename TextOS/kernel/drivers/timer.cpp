@@ -26,6 +26,7 @@ void init() {
 }
 
 uint32_t ticks() { return tick_count; }
+void add_ms(uint32_t ms) { tick_count = tick_count + ms; }
 uint32_t seconds() { return tick_count / HZ; }
 
 void sleep_ms(uint32_t ms) {

@@ -1,0 +1,5 @@
+color <fg> [bg]
+
+Sets the text colours. Names: black blue green cyan red magenta brown grey
+darkgrey lightblue lightgreen lightcyan lightred pink yellow white
+(or numbers 0-15).

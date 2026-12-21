@@ -1,2 +1,5 @@
-- milestone 5: file explorer
-- milestone 6: polish (tab completion, paging, USB boot test)
+TextOS to-do
+- done: bootloader, shell, FAT16, disks and partitions, text editor,
+  file explorer, tab completion, paging, help pages, USB boot
+- later: a native USB driver (for sticks plugged in after boot)
+- later: writing NTFS, long names for new files

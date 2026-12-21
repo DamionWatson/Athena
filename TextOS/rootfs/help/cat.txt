@@ -1,0 +1,4 @@
+cat <file>...
+
+Prints one or more files. Characters that cannot be shown appear as
+dots. For long files use 'more <file>' or 'view <file>'.

@@ -1,0 +1,4 @@
+crash --yes
+
+Divides by zero on purpose to show the CPU exception screen. The PC
+must be restarted afterwards.

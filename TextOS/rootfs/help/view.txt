@@ -1,0 +1,5 @@
+view <file>
+
+Reads a file full-screen without changing it.
+  Space / b   next / previous page      / find, n find next
+  g / G       first / last line         q   quit

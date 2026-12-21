@@ -1,9 +1,30 @@
 #include "console.h"
 #include "../drivers/vga.h"
 #include "../drivers/serial.h"
+#include "string.h"
 
 namespace {
 int cx = 0, cy = 0;
+
+// Output capture for `command | more` and `command > file`.
+constexpr uint32_t CAPTURE_MAX = 4 * 1024 * 1024;
+char* cap_buf = nullptr;
+uint32_t cap_len = 0, cap_size = 0;
+bool cap_on = false, cap_paused = false;
+
+void capture_char(char c) {
+    if (c == '\b') { if (cap_len) --cap_len; return; }
+    if (cap_len + 1 >= cap_size) {
+        if (cap_size >= CAPTURE_MAX) return;              // drop the rest
+        uint32_t n = cap_size ? cap_size * 2 : 4096;
+        char* b = new char[n];
+        if (!b) return;
+        if (cap_buf) { memcpy(b, cap_buf, cap_len); delete[] cap_buf; }
+        cap_buf = b;
+        cap_size = n;
+    }
+    cap_buf[cap_len++] = c;
+}
 uint8_t cur_attr = vga::attr(vga::LIGHT_GREY, vga::BLACK);
 
 void newline() {
@@ -36,10 +57,12 @@ void format(Sink& s, const char* fmt, va_list ap) {
         bool left = false; char pad = ' '; int width = 0;
         if (*fmt == '-') { left = true; ++fmt; }
         if (*fmt == '0') { pad = '0'; ++fmt; }
+        if (*fmt == '*') { width = va_arg(ap, int); ++fmt; if (width < 0) { left = true; width = -width; } }
         while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
         int precision = -1;
         if (*fmt == '.') {
             ++fmt; precision = 0;
+            if (*fmt == '*') { precision = va_arg(ap, int); ++fmt; if (precision < 0) precision = -1; }
             while (*fmt >= '0' && *fmt <= '9') precision = precision * 10 + (*fmt++ - '0');
         }
         int start = s.len;
@@ -77,7 +100,31 @@ namespace console {
 
 void init() { vga::init(); clear(); }
 
+void capture_begin() {
+    cap_len = 0;
+    cap_on = true;
+    cap_paused = false;
+}
+
+char* capture_end(uint32_t* len) {
+    cap_on = false;
+    char* out = new char[cap_len + 1];
+    if (out) {
+        if (cap_len) memcpy(out, cap_buf, cap_len);
+        out[cap_len] = 0;
+    }
+    *len = out ? cap_len : 0;
+    delete[] cap_buf;
+    cap_buf = nullptr;
+    cap_len = cap_size = 0;
+    return out;
+}
+
+void capture_pause(bool paused) { cap_paused = paused; }
+bool capturing() { return cap_on && !cap_paused; }
+
 void clear() {
+    if (capturing()) return;
     vga::clear(cur_attr);
     cx = cy = 0;
     vga::set_cursor(0, 0);
@@ -85,6 +132,7 @@ void clear() {
 }
 
 void putc(char c) {
+    if (capturing()) { capture_char(c); return; }
     if (c == '\n') {
         serial::write_char('\r'); serial::write_char('\n');
         newline();

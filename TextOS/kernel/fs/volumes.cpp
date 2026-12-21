@@ -39,6 +39,12 @@ bool has_textos_signature(BlockDevice* d) {
 
 namespace volumes {
 
+bool boot_disk_present() {
+    for (int i = 0; i < blockdev::count(); ++i)
+        if (has_textos_signature(blockdev::get(i))) return true;
+    return false;
+}
+
 void init() {
     int n = blockdev::count();
     for (int i = 0; i < n; ++i) partition::scan(blockdev::get(i), &tables[i]);

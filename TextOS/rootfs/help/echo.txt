@@ -1,0 +1,5 @@
+echo [text...]
+
+Prints its arguments separated by single spaces. With > it makes a
+quick text file:
+  echo hello world > hello.txt

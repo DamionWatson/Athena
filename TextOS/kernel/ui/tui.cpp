@@ -16,6 +16,19 @@ void sgoto(int x, int y) {
     ksnprintf(b, sizeof(b), "\x1b[%d;%dH", y + 1, x + 1);
     sputs(b);
 }
+// Serial terminals get plain ASCII: CP437 line-drawing characters become - | +.
+char ascii(uint8_t c) {
+    if (c >= 32 && c < 127) return static_cast<char>(c);
+    switch (c) {
+        case 0xB3: case 0xBA: return '|';
+        case 0xC4: case 0xCD: return '-';
+        case 0xDA: case 0xBF: case 0xC0: case 0xD9: case 0xC9: case 0xBB: case 0xC8: case 0xBC:
+        case 0xC3: case 0xB4: case 0xC2: case 0xC1: case 0xC5: return '+';
+        case 0x10: return '>';
+        case 0x11: return '<';
+        default: return '?';
+    }
+}
 inline uint16_t cell(char c, uint8_t a) { return static_cast<uint16_t>(static_cast<uint8_t>(c) | (a << 8)); }
 }
 
@@ -69,8 +82,7 @@ void flush() {
             uint16_t v = back[y][x];
             bool r = (v >> 12) != 0;              // any background colour -> reverse video
             if (r != rev) { sputs(r ? "\x1b[7m" : "\x1b[0m"); rev = r; }
-            char c = static_cast<char>(v & 0xFF);
-            serial::write_char(c >= 32 && c < 127 ? c : '?');
+            serial::write_char(ascii(static_cast<uint8_t>(v & 0xFF)));
         }
         if (rev) sputs("\x1b[0m");
         memcpy(front[y], back[y], sizeof(back[y]));

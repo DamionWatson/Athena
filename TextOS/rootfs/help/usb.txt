@@ -1,0 +1,14 @@
+Booting TextOS from a USB stick
+
+1. Write textos.img to the stick as a raw disk image. On Windows use
+   Rufus (choose "DD image" mode) or balenaEtcher. On Linux:
+       sudo dd if=textos.img of=/dev/sdX bs=4M conv=fsync
+   This erases everything on the stick.
+2. In the PC's firmware settings, turn on Legacy / CSM boot.
+   TextOS is a BIOS operating system: UEFI-only PCs cannot start it.
+3. Pick the stick in the boot menu (often F12, F11, F8 or Esc).
+
+When TextOS starts from USB it reads and writes the stick through the
+BIOS, so the files on it work like they do on a hard disk. The banner
+says "BIOS disk" when this is happening. USB keyboards work through the
+BIOS's legacy USB support.

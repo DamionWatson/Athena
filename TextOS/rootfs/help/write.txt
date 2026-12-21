@@ -1,0 +1,4 @@
+write <file> [text...]
+
+Replaces a file with the text and a newline. 'write <file>' alone makes
+an empty file. To add to a file use 'append'.

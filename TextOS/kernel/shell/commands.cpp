@@ -8,13 +8,15 @@
 #include "../version.h"
 #include "../drivers/timer.h"
 #include "../drivers/rtc.h"
+#include "../fs/vfs.h"
+#include "pager.h"
 
 int cmd_ls(int, char**);    int cmd_cd(int, char**);    int cmd_pwd(int, char**);
 int cmd_cat(int, char**);   int cmd_mkdir(int, char**); int cmd_rmdir(int, char**);
 int cmd_rm(int, char**);    int cmd_cp(int, char**);    int cmd_mv(int, char**);
 int cmd_touch(int, char**); int cmd_write(int, char**); int cmd_append(int, char**);
 int cmd_df(int, char**);
-int cmd_edit(int, char**);  int cmd_view(int, char**);
+int cmd_edit(int, char**);  int cmd_view(int, char**);  int cmd_files(int, char**); int cmd_more(int, char**);
 int cmd_disks(int, char**); int cmd_parts(int, char**); int cmd_mklabel(int, char**);
 int cmd_mkpart(int, char**); int cmd_rmpart(int, char**); int cmd_format(int, char**);
 
@@ -157,13 +159,15 @@ const Command commands[] = {
     {"cat",      "cat <file>...",      "Show file contents",                 cmd_cat},
     {"edit",     "edit [file]",        "Full-screen text editor",            cmd_edit},
     {"view",     "view <file>",        "Read a file page by page",           cmd_view},
+    {"more",     "more <file>",        "Page through a file",                cmd_more},
+    {"files",    "files [dir]",        "Two-pane file explorer",             cmd_files},
     {"write",    "write <file> [text]","Write text to a file",  cmd_write},
     {"append",   "append <file> <text>","Add a line to a file",      cmd_append},
     {"touch",    "touch <file>...",    "Create file / update its time", cmd_touch},
     {"mkdir",    "mkdir <dir>...",     "Create directories",                 cmd_mkdir},
     {"rmdir",    "rmdir <dir>...",     "Remove empty directories",           cmd_rmdir},
-    {"rm",       "rm <file>...",       "Delete files",                       cmd_rm},
-    {"cp",       "cp <file> <dest>",   "Copy a file",                        cmd_cp},
+    {"rm",       "rm [-r] <file>...",  "Delete files (-r: folders too)",     cmd_rm},
+    {"cp",       "cp [-r] <src> <dest>", "Copy files (-r: folders too)",     cmd_cp},
     {"mv",       "mv <src> <dest>",    "Move or rename", cmd_mv},
     {"df",       "df",                 "Show disk usage",    cmd_df},
     {"disks",    "disks",              "List disks",                         cmd_disks},
@@ -189,12 +193,26 @@ const int command_count = sizeof(commands) / sizeof(commands[0]);
 namespace {
 int cmd_help(int argc, char** argv) {
     if (argc > 1) {
-        for (int i = 0; i < shell::command_count; ++i) {
-            const auto& c = shell::commands[i];
-            if (!strcmp(argv[1], c.name)) { console::printf("usage: %s\n  %s\n", c.usage, c.help); return 0; }
+        // A help page on disk (/help/<name>.txt) if there is one, else the built-in line.
+        const shell::Command* cmd = nullptr;
+        for (int i = 0; i < shell::command_count; ++i)
+            if (!strcmp(argv[1], shell::commands[i].name)) cmd = &shell::commands[i];
+        char page[64];
+        ksnprintf(page, sizeof(page), "/help/%.20s.txt", argv[1]);
+        char* text = nullptr;
+        uint32_t len = 0;
+        bool found = strlen(argv[1]) <= 8 && fs::read_file(page, &text, &len) == fs::OK;
+        if (!cmd && !found) {
+            console::printf("help: no such command or topic '%s' (try 'help topics')\n", argv[1]);
+            return 1;
         }
-        console::printf("help: no such command '%s'\n", argv[1]);
-        return 1;
+        if (found) {                   // the page starts with the usage line itself
+            pager::show(text, len);
+            delete[] text;
+        } else {
+            console::printf("usage: %s\n  %s\n", cmd->usage, cmd->help);
+        }
+        return 0;
     }
     // Two columns of "name  description" so every command fits on one screen.
     int half = (shell::command_count + 1) / 2;
@@ -207,7 +225,7 @@ int cmd_help(int argc, char** argv) {
         }
         console::putc('\n');
     }
-    console::write("\n'help <command>' for usage.  Keys: Up/Down history, Ctrl+C cancel, Ctrl+L clear\n");
+    console::write("\n'help <command>' for details, 'help topics' for guides. Tab completes names.\n");
     return 0;
 }
 }

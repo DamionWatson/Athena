@@ -26,11 +26,16 @@ from fsutil import open_fs  # noqa: E402
 
 
 class Machine:
-    def __init__(self, image, qemu, snapshot=False, extra=()):
+    def __init__(self, image, qemu, snapshot=False, extra=(), usb=False):
         self.tmp = tempfile.mkdtemp(prefix="textos-")
         self.monitor_path = os.path.join(self.tmp, "monitor.sock")
+        if usb:      # boot from an emulated USB stick (SeaBIOS USB boot; no IDE disk)
+            drive = ["-usb", "-drive", f"if=none,id=stick,format=raw,file={image}",
+                     "-device", "usb-storage,drive=stick,bootindex=1"]
+        else:
+            drive = ["-drive", f"format=raw,file={image}"]
         self.proc = subprocess.Popen(
-            [qemu, "-drive", f"format=raw,file={image}", "-display", "none",
+            [qemu] + drive + ["-display", "none",
              "-serial", "stdio", "-monitor", f"unix:{self.monitor_path},server,nowait",
              "-no-reboot", "-m", "64"] + (["-snapshot"] if snapshot else []) + list(extra),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -322,7 +327,7 @@ def main():
         check("unknown command reported", "command not found" in out, out)
 
         out = m.run("help echo")
-        check("help <command>", "usage: echo" in out, out)
+        check("help <command>", out.startswith("echo [text...]"), out)
 
         m.run("echo first")
         m.send("\x1b[A")                      # Up arrow recalls last command
@@ -454,7 +459,88 @@ def main():
         out = m.run("view /nothere.txt")
         check("view reports a missing file", "no such file" in out, out)
         out = m.run("help edit")
-        check("help edit", "usage: edit [file]" in out, out)
+        check("help edit", out.startswith("edit [file]") and "^S save" in out, out)
+
+        # --- milestone 5: file explorer ---
+        F4, F10, CTRL_U = "\x1b[14~", "\x1b[21~", "\x15"
+        m.run("mkdir /fx")
+        m.run("write /fx/a.txt alpha")
+        m.run("mkdir /fx/sub")
+        m.run("write /fx/sub/b.txt beta")
+        m.run("mkdir /fy")
+        m.keys("files /fx\r", "TextOS Files")
+        check("files opens two panes", "/fx" in m.output[-4000:] and "a.txt" in m.output[-4000:], m.output[-800:])
+        m.keys("\t" + "g", "Go to folder:")
+        m.keys(CTRL_U + "/fy\r", " /fy ")
+        m.keys("\t")                                 # back to the left pane (/fx): .., sub/, a.txt
+        m.keys(DOWN + "c", "Copy sub to:")
+        m.keys("\r", "Copied 1 item to /fy")
+        check("files: copy a folder to the other pane", True)
+        m.keys(DOWN + "r", "Rename to:")
+        m.keys(CTRL_U + "c.txt\r", "Renamed to /fx/c.txt")
+        m.keys(" ", "1 marked")
+        m.keys("m", "Move c.txt to:")
+        m.keys("\r", "Moved 1 item to /fy")
+        check("files: rename, mark and move", True)
+        m.keys("n", "New folder name:")
+        m.keys("new\r", "Created folder /fx/new")
+        m.keys(DOWN + "d", "Delete 1 folder and 1 file")
+        m.keys("y", "Deleted 1 file and 1 folder")
+        check("files: new folder, delete a folder tree", True)
+        m.keys("\t" + END + "v", "View: /fy/c.txt")
+        m.keys("q", "TextOS Files")
+        m.keys(F4, "Edit: /fy/c.txt")
+        m.keys(END + " more")
+        m.keys(CTRL("s"), "Saved")
+        m.keys(CTRL("x"), "TextOS Files")
+        check("files: view and edit (F4) a file", True)
+        m.keys("?", "Files: keys")
+        m.keys("x")
+        m.leave(F10)
+        check("files: F10 quits into the active pane's folder", "textos:/fy> " in m.output[-200:], m.output[-200:])
+        out = m.run("cat /fy/c.txt /fy/sub/b.txt")
+        check("files: results on disk", out == "alpha more\nbeta\n", repr(out))
+        out = m.run("ls /fx")
+        check("files: source folder after move/delete", "new" in out and "a.txt" not in out and "sub" not in out, out)
+        m.keys("files\r", "TextOS Files")
+        m.leave("\x1b")
+        check("files: Esc quits", True)
+        m.run("cd /")
+
+        # --- milestone 6: polish ---
+        out = m.run("ec\thi there")
+        check("Tab completes a command", out.strip() == "hi there", repr(out))
+        out = m.run("cat /rea\t")
+        check("Tab completes a file name", "Welcome to TextOS!" in out, out)
+        out = m.run("ls /do\t")
+        check("Tab completes a folder name", "about.txt" in out, out)
+        m.keys("cat /docs/\t\t", "fs.txt")
+        m.leave(CTRL("c"))
+        check("Tab Tab lists the choices", "about.txt" in m.output[-300:], m.output[-300:])
+        out = m.run("ls /docs > /ls.txt")
+        check("> redirects output to a file", out.strip() == "", repr(out))
+        m.run("echo the end >> /ls.txt")
+        out = m.run("cat /ls.txt")
+        check(">> appends output", "about.txt" in out and out.endswith("the end\n"), repr(out))
+        m.run("help > /h.txt")
+        m.run("help >> /h.txt")
+        m.keys("cat /h.txt | more\r", "-- More --")
+        m.leave(" ")
+        check("| more pages long output", "shutdown" in m.output[-2500:], m.output[-500:])
+        m.keys("more /h.txt\r", "-- More --")
+        m.leave("q")
+        check("more <file> and q stops", True)
+        out = m.run("help files")
+        check("help pages from disk", out.startswith("files [folder]") and "Backspace  parent folder" in out, out)
+        out = m.run("help usb")
+        check("help topic page", "Rufus" in out and "Legacy" in out, out)
+        out = m.run("help nothing")
+        check("help for an unknown topic", "no such command or topic" in out, out)
+        out = m.run("cp -r /docs /docs2")
+        check("cp -r copies a folder", "Copied 1 folder(s), 2 file(s)" in out, out)
+        out = m.confirm("rm -r /docs2")
+        out = m.run("ls /")
+        check("rm -r deletes a folder tree", "docs2" not in out and "docs" in out, out)
 
         if args.screenshot:
             m.run("clear")
@@ -497,6 +583,43 @@ def main():
         p, f = storage_tests(args, work)
         passed += p
         failed += f
+
+    # USB boot: no IDE disk, so the kernel must use the BIOS (INT 13h) for the stick.
+    usb_img = os.path.join(work, "usb.img")
+    shutil.copy(args.image, usb_img)
+    m = Machine(usb_img, args.qemu, usb=True)
+    try:
+        m.wait_for(PROMPT, timeout=30)
+        check("USB boot: stick found through the BIOS", "Disk bd0: BIOS disk" in m.output, m.output[:800])
+        check("USB boot: FAT16 volume mounted at /", "FAT16 volume on bd0p1 mounted at /" in m.output, m.output[:800])
+        out = m.run("cat /readme.txt")
+        check("USB boot: read a file", "Welcome to TextOS!" in out, out)
+        m.run("cp -r /docs /usbdocs")
+        m.run("write /usb.txt written on the stick")
+        out = m.run("cat /usb.txt /usbdocs/about.txt")
+        check("USB boot: write and read back", out.startswith("written on the stick\n") and "C++" in out, out)
+        t0 = time.time()
+        m.run("sleep 1000")
+        elapsed = time.time() - t0
+        check("USB boot: timer still right after BIOS calls", 0.9 <= elapsed <= 2.5, f"took {elapsed:.2f}s")
+        m.keys("files\r", "TextOS Files")
+        m.leave("q")
+        m.send("shutdown\r")
+        m.proc.wait(timeout=10)
+    except (AssertionError, subprocess.TimeoutExpired) as e:
+        failed += 1
+        print(f"  FAIL  {e}")
+    finally:
+        m.close()
+    try:
+        _, fs = open_fs(usb_img)
+        data = fs.read_file("/usb.txt")
+        check("host reads file TextOS wrote to the USB stick", data == b"written on the stick\n", repr(data))
+        _, orig = open_fs(args.image)
+        check("host: folder copied on the stick is identical",
+              fs.read_file("/usbdocs/about.txt") == orig.read_file("/docs/about.txt"))
+    except Exception as e:  # noqa: BLE001
+        check("host-side USB image check", False, repr(e))
 
     # A CPU exception must show the panic screen (needs a fresh machine: it halts).
     m = Machine(args.image, args.qemu, snapshot=True)

@@ -1,0 +1,3 @@
+parts [disk]
+
+Lists partitions with their type, size and mount point. See 'help storage'.
