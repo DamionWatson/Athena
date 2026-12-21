@@ -6,7 +6,8 @@ Try these commands:
   ls              list files in the current directory
   cd docs         change directory
   cat readme.txt  show a file
-  write a.txt hi  create a file
+  view readme.txt read a file page by page (q quits)
+  edit notes.txt  open the text editor (^S saves, ^X exits)
   mkdir projects  create a directory
   help            list every command
 

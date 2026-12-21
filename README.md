@@ -7,7 +7,7 @@ A small text-based operating system for x86 PCs.
 * **Python**: build and test tooling. It builds the disk image (and, from milestone 3, formats the
   file system and copies files into it) and boots the OS in QEMU to test it automatically.
 
-## Status: milestone 3 + storage upgrade
+## Status: milestone 4 (text editor)
 
 The OS boots from a raw disk image, switches to 32-bit protected mode, and runs an interactive shell
 with line editing and command history. The boot disk has an MBR partition table: the kernel lives in
@@ -25,11 +25,27 @@ Storage support:
 * **Tools:** `disks`, `parts`, `mklabel`, `mkpart`, `rmpart`, `format` (FAT16/FAT32). Destructive
   commands ask you to type `yes`, and the disk TextOS booted from is never modified by them.
 
+Text editor: `edit [file]` opens a full-screen editor with line numbers, auto-indent, tab
+display, horizontal scrolling for long lines, and these keys:
+
+| Key | Action | Key | Action |
+|-----|--------|-----|--------|
+| Ctrl+S | Save | Ctrl+X | Exit (asks to save changes) |
+| Ctrl+W | Save as | Ctrl+O | Open another file |
+| Ctrl+F | Find (case-insensitive) | Ctrl+N / F3 | Find next |
+| Ctrl+G | Go to line | Ctrl+K / Ctrl+U | Cut line(s) / paste |
+| Ctrl+A / Home | Start of line | Ctrl+E / End | End of line |
+
+Files keep their line endings (LF or CRLF). Files on read-only volumes (NTFS) open, but can
+only be saved elsewhere with Ctrl+W. `view <file>` opens the same screen as a read-only pager
+(Space/b page, `/` find, `n` next, `g`/`G` top/bottom, `q` quit). Both also work from a serial
+terminal (`make run-serial`).
+
 Shell commands (`help` lists them, `help <command>` shows usage):
 
 | Area    | Commands |
 |---------|----------|
-| Files   | `ls` `cd` `pwd` `cat` `write` `append` `touch` `mkdir` `rmdir` `rm` `cp` `mv` `df` |
+| Files   | `ls` `cd` `pwd` `cat` `edit` `view` `write` `append` `touch` `mkdir` `rmdir` `rm` `cp` `mv` `df` |
 | Storage | `disks` `parts` `mklabel` `mkpart` `rmpart` `format` |
 | System  | `help` `clear` `echo` `ver` `mem` `color` `history` `date` `uptime` `sleep` `beep` `crash` `reboot` `shutdown` |
 
@@ -44,7 +60,8 @@ textos:/> cp /docs/about.txt /mnt/hd1p1
 
 Milestone history: M1 bootloader + kernel + shell; M2 interrupts (IDT, PIC), PIT timer, IRQ
 keyboard, panic screen; M3 ATA disk driver, FAT16 driver, file commands, Python FAT16 tooling;
-storage upgrade: multiple disks, AHCI, MBR/GPT, FAT32, NTFS (read), partitioning and formatting.
+storage upgrade: multiple disks, AHCI, MBR/GPT, FAT32, NTFS (read), partitioning and formatting;
+M4 full-screen text editor and pager.
 
 ## Build and run
 
@@ -62,8 +79,8 @@ make run        # boots it in a QEMU window (serial output mirrored to this term
                 # extra disks: qemu-system-i386 -drive format=raw,file=build/textos.img \
                 #   -drive format=raw,file=other.img,index=1
 make run-serial # boots headless; use the shell from this terminal
-make test       # automated boot test (36 checks)
-make test-storage  # + 30 storage checks with extra FAT32/NTFS/GPT/AHCI disks (Linux)
+make test       # automated boot test (44 checks)
+make test-storage  # + 31 storage checks with extra FAT32/NTFS/GPT/AHCI disks (Linux)
 ```
 
 Files in `rootfs/` are copied into the disk image at build time. To work with files in a built
@@ -94,6 +111,8 @@ kernel/lib/            string functions, console + printf
 kernel/fs/             VFS + mounts, FAT12/16/32, NTFS (read-only), volume scanning, paths
 kernel/mm/             kernel heap (new/delete), memory detection
 kernel/shell/          shell line editor and built-in commands
+kernel/ui/             full-screen text UI layer (VGA + ANSI on serial)
+kernel/apps/           full-screen programs: editor
 kernel/linker.ld       kernel loaded at physical 0x10000
 rootfs/                files copied into the FAT16 partition
 tools/mkimage.py       builds the disk image: MBR + kernel + formatted FAT16 partition

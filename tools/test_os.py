@@ -71,6 +71,23 @@ class Machine:
             self.proc.stdin.flush()
             time.sleep(0.002)
 
+    def mark(self):
+        with self.lock:
+            return len(self.output)
+
+    def keys(self, text, expect=None, timeout=10.0):
+        """Send keys to a full-screen program; optionally wait for text to appear."""
+        start = self.mark()
+        self.send(text)
+        if expect:
+            self.wait_for(expect, timeout, start)
+
+    def leave(self, key):
+        """Send the key that closes a full-screen program and wait for the shell prompt."""
+        start = self.mark()
+        self.send(key)
+        self.wait_for(PROMPT, 10, start)
+
     def confirm(self, command, answer="yes", timeout=60.0):
         """Run a command that asks for confirmation, answer it, return the output."""
         with self.lock:
@@ -184,6 +201,12 @@ def storage_tests(args, work):
         check("NTFS lookup in large directory", out == "file number 42\n", repr(out))
         out = m.run("write /mnt/hd1p2/x.txt no")
         check("NTFS is read-only", "read-only" in out, out)
+        m.keys("edit /mnt/hd1p2/readme.txt\r", "[read-only]")
+        m.keys("x", "Read-only volume")
+        m.keys("\x13", "read-only volume")
+        m.keys("\x18", "Save changes?")
+        m.leave("n")
+        check("editor refuses to save on NTFS", True)
         m.run("cp /mnt/hd1p2/big.bin /mnt/hd1p1/copy.bin", timeout=30)
         out = m.run("ls /mnt/hd1p1")
         check("copy 1 MiB NTFS -> FAT32", re.search(r"copy\.bin\s+1048576", out) is not None, out)
@@ -262,6 +285,10 @@ def main():
     work = tempfile.mkdtemp(prefix="textos-test-")
     image = os.path.join(work, "disk.img")
     shutil.copy(args.image, image)
+    img, fs = open_fs(image)                       # seed a CRLF file for the editor test
+    fs.write_file("/crlf.txt", b"line1\r\nline2\r\n")
+    with open(image, "r+b") as f:
+        f.write(img)
     m = Machine(image, args.qemu)
     passed = failed = 0
 
@@ -379,6 +406,56 @@ def main():
         out = m.run("df")
         check("df shows free space", "Free KiB" in out and "TEXTOS" in out, out)
 
+        # --- milestone 4: text editor ---
+        LEFT, HOME, END, DOWN, DEL = "\x1b[D", "\x1b[H", "\x1b[F", "\x1b[B", "\x1b[3~"
+        CTRL = lambda c: chr(ord(c) & 0x1F)  # noqa: E731
+        m.keys("edit /m4.txt\r", "Edit: /m4.txt")
+        check("edit opens a new file", "New file" in m.output[-3000:], m.output[-500:])
+        m.keys("hello wrld" + LEFT * 3 + "o" + END + "\rline 2xx\b\b")
+        m.keys(CTRL("s"), "Saved 2 lines")
+        m.leave(CTRL("x"))
+        out = m.run("cat /m4.txt")
+        check("type, arrows, backspace, save", out == "hello world\nline 2\n", repr(out))
+
+        m.run("write /cut.txt one")
+        m.run("append /cut.txt two")
+        m.run("append /cut.txt three")
+        m.keys("edit /cut.txt\r", "Read 3 lines")
+        m.keys(CTRL("k"), "Cut 1 line")
+        m.keys(DOWN + CTRL("u"))
+        m.keys(CTRL("f"), "Find:")
+        m.keys("THR\r")
+        m.keys("*" + HOME + DEL + END + "\r    indent\rnext")
+        m.keys(CTRL("s"), "Saved")
+        m.leave(CTRL("x"))
+        out = m.run("cat /cut.txt")
+        check("cut/paste, find, delete, auto-indent",
+              out == "two\none\nthree\n    indent\n    next\n", repr(out))
+
+        m.keys("edit /cut.txt\r", "Read 5 lines")
+        m.keys(CTRL("g"), "Go to line:")
+        m.keys("4\r", "Ln 4/5")
+        m.keys("changed")
+        m.keys(CTRL("x"), "Save changes?")
+        m.leave("n")
+        out = m.run("cat /cut.txt")
+        check("go to line + discard unsaved changes", out == "two\none\nthree\n    indent\n    next\n", repr(out))
+
+        m.keys("edit /crlf.txt\r", "CRLF line endings kept")
+        m.keys(END + "!")
+        m.keys(CTRL("w"), "Save as:")
+        m.keys("\b" * 9 + "crlf2.txt\r", "Saved 2 lines")
+        m.leave(CTRL("x"))
+
+        m.keys("view /readme.txt\r", "View: /readme.txt")
+        m.keys("x", "View mode")
+        m.leave("q")
+        check("view is read-only and q quits", True)
+        out = m.run("view /nothere.txt")
+        check("view reports a missing file", "no such file" in out, out)
+        out = m.run("help edit")
+        check("help edit", "usage: edit [file]" in out, out)
+
         if args.screenshot:
             m.run("clear")
             m.run("ver")
@@ -402,6 +479,8 @@ def main():
         _, fs = open_fs(image)
         data = fs.read_file("/projects/greeting.txt")
         check("host reads file written by TextOS", data == b"Hello from TextOS\nsecond line\n", repr(data))
+        crlf = fs.read_file("/crlf2.txt")
+        check("host: editor kept CRLF line endings", crlf == b"line1!\r\nline2\r\n", repr(crlf))
         copy = fs.read_file("/projects/big.txt")
         check("host reads multi-cluster copy", len(copy) == 2920 and copy.startswith(b"00xxx"), len(copy))
         if shutil.which("fsck.fat"):
@@ -424,7 +503,7 @@ def main():
     try:
         m.wait_for(PROMPT, timeout=15)
         m.send("crash --yes\r")
-        m.wait_for("KERNEL PANIC", 5)
+        m.wait_for("has been halted", 5)
         check("divide error shows panic screen", "EXCEPTION 0 (Divide by zero)" in m.output, m.output[-500:])
     except AssertionError as e:
         failed += 1
