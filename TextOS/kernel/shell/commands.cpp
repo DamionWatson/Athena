@@ -178,7 +178,7 @@ const Command commands[] = {
     {"mklabel",  "mklabel <disk> mbr|gpt", "New partition table (erases)",   cmd_mklabel},
     {"mkpart",   "mkpart <disk> <size|rest> <type>", "Create a partition",   cmd_mkpart},
     {"rmpart",   "rmpart <partition>", "Delete a partition",                 cmd_rmpart},
-    {"format",   "format <part> fat16|fat32 [label]", "Format a partition",  cmd_format},
+    {"format",   "format <part> fat16|fat32|exfat [label]", "Format a partition",  cmd_format},
     {"color",    "color <fg> [bg]",    "Set text colour",                    cmd_color},
     {"history",  "history",            "Show recent commands",               cmd_history},
     {"date",     "date",               "Show date and time",    cmd_date},

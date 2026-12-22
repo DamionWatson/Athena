@@ -36,10 +36,17 @@ Storage support:
   real-mode thunk). USB drives plugged in after boot are not supported yet.
 * **Partition tables:** MBR (primary and logical partitions) and GPT, read and write.
 * **File systems:** FAT12/FAT16/FAT32 read and write (long file names are shown and can be used to
-  open files; new files get 8.3 names), NTFS read-only (compressed/encrypted files excepted).
+  open files; new files get 8.3 names). exFAT read and write, with long names for new files too
+  (USB sticks and SD cards over 32 GB use it). NTFS (Windows) read, and existing files can be
+  changed: grown, shrunk or rewritten, with clusters taken from `$Bitmap`. New files, folders,
+  deletes and renames on NTFS are refused, as are compressed, encrypted and sparse files.
+* **Windows safety:** an NTFS volume is mounted read-only when Windows did not shut it down fully:
+  hibernated (`hiberfil.sys` starts with `hibr`), Fast Startup or a crash (`$LogFile` not clean),
+  or marked dirty. Boot messages and `df` say why. Turn off Fast Startup in Windows (Control
+  Panel > Power Options) and shut down normally to let TextOS change files there.
 * **Mounting:** every partition with a file system is mounted at boot as `/mnt/<partition>`, e.g.
   `/mnt/hd1p2`. Files can be copied and moved between volumes.
-* **Tools:** `disks`, `parts`, `mklabel`, `mkpart`, `rmpart`, `format` (FAT16/FAT32). Destructive
+* **Tools:** `disks`, `parts`, `mklabel`, `mkpart`, `rmpart`, `format` (FAT16/FAT32/exFAT). Destructive
   commands ask you to type `yes`, and the disk TextOS booted from is never modified by them.
 
 Text editor: `edit [file]` opens a full-screen editor with line numbers, auto-indent, tab
@@ -53,8 +60,8 @@ display, horizontal scrolling for long lines, and these keys:
 | Ctrl+G | Go to line | Ctrl+K / Ctrl+U | Cut line(s) / paste |
 | Ctrl+A / Home | Start of line | Ctrl+E / End | End of line |
 
-Files keep their line endings (LF or CRLF). Files on read-only volumes (NTFS) open, but can
-only be saved elsewhere with Ctrl+W. `view <file>` opens the same screen as a read-only pager
+Files keep their line endings (LF or CRLF). Files on read-only volumes open, but can only be
+saved elsewhere with Ctrl+W. On NTFS an existing file can be saved in place. `view <file>` opens the same screen as a read-only pager
 (Space/b page, `/` find, `n` next, `g`/`G` top/bottom, `q` quit). Both also work from a serial
 terminal (`make run-serial`).
 
@@ -99,7 +106,8 @@ Milestone history: M1 bootloader + kernel + shell; M2 interrupts (IDT, PIC), PIT
 keyboard, panic screen; M3 ATA disk driver, FAT16 driver, file commands, Python FAT16 tooling;
 storage upgrade: multiple disks, AHCI, MBR/GPT, FAT32, NTFS (read), partitioning and formatting;
 M4 full-screen text editor and pager; M5 two-pane file explorer; M6 Tab completion, `| more`,
-redirection, help pages on disk, recursive copy/delete, USB boot through the BIOS.
+redirection, help pages on disk, recursive copy/delete, USB boot through the BIOS; M7 UEFI boot;
+1.2 exFAT read/write and format, NTFS writing to existing files.
 
 ## Build and run
 
@@ -111,7 +119,7 @@ You need `nasm`, `g++` (able to compile with `-m32`), GNU `ld`/`objcopy`, `make`
 # Debian / Ubuntu / WSL
 sudo apt install build-essential nasm python3 clang lld qemu-system-x86 ovmf
 # only for make test-storage:
-sudo apt install mtools dosfstools ntfs-3g gdisk fdisk
+sudo apt install mtools dosfstools ntfs-3g gdisk fdisk exfatprogs exfat-fuse
 
 make            # builds build/textos.img
 make run        # boots it in a QEMU window (serial output mirrored to this terminal)
@@ -120,7 +128,7 @@ make run        # boots it in a QEMU window (serial output mirrored to this term
 make run-serial # boots headless; use the shell from this terminal
 make run-uefi   # boots it with UEFI firmware (OVMF) in QEMU
 make test       # automated tests (87 checks: BIOS, USB, UEFI disk and UEFI USB boots)
-make test-storage  # + 31 storage checks with extra FAT32/NTFS/GPT/AHCI disks (Linux)
+make test-storage  # + 59 storage checks with extra FAT32/exFAT/NTFS/GPT/AHCI disks (Linux)
 ```
 
 Files in `rootfs/` are copied into the disk image at build time. To work with files in a built
@@ -162,7 +170,7 @@ kernel/drivers/        VGA text or framebuffer text (8x16 font), PS/2 keyboard, 
                        BIOS disk and RAM disk (boot disk without a native driver, e.g. USB)
 kernel/block/          block devices, MBR/GPT partition tables
 kernel/lib/            string functions, console + printf
-kernel/fs/             VFS + mounts, FAT12/16/32, NTFS (read-only), volume scanning, paths, tree copy/delete
+kernel/fs/             VFS + mounts, FAT12/16/32, exFAT, NTFS, volume scanning, paths, tree copy/delete
 kernel/mm/             kernel heap (new/delete), memory detection
 kernel/shell/          shell line editor, Tab completion, pipes/redirection, pager, built-in commands
 kernel/ui/             full-screen text UI layer (VGA + ANSI on serial)
@@ -173,7 +181,8 @@ tools/mkimage.py       builds the disk image: MBR + kernel + formatted FAT16 par
 tools/fat16.py         FAT16 library (format, read, write) used by the tools and tests
 tools/fsutil.py        ls/cat/get/put/mkdir/rm files inside an image from the host
 tools/test_os.py       boots in QEMU and drives the shell over serial
-tools/mktestdisks.py   builds FAT32/NTFS/GPT test disks (Linux) for `make test-storage`
+tools/mktestdisks.py   builds FAT32/exFAT/NTFS/GPT test disks (Linux) for `make test-storage`
+tools/mkupcase.py      generates the exFAT up-case table (kernel/fs/exfat_upcase.cpp)
 ```
 
 ## Memory map

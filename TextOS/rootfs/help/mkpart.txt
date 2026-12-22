@@ -1,4 +1,5 @@
 mkpart <disk> <size|rest> <type>
 
-Adds a partition, e.g. 'mkpart hd1 200M fat32' or 'mkpart hd1 rest fat16'.
+Adds a partition, e.g. 'mkpart hd1 200M fat32' or 'mkpart hd1 rest exfat'.
+Types: fat16, fat32, exfat, ntfs, linux.
 Then format it with 'format'. Asks you to type 'yes'.

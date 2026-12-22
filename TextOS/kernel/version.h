@@ -1,4 +1,4 @@
 #pragma once
 #define OS_NAME      "TextOS"
-#define OS_VERSION   "1.1.0"
-#define OS_MILESTONE "UEFI boot"
+#define OS_VERSION   "1.2.0"
+#define OS_MILESTONE "exFAT and NTFS writing"

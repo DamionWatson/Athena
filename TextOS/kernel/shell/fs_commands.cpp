@@ -313,8 +313,11 @@ int cmd_write(int argc, char** argv) { return write_or_append(argc, argv, false)
 int cmd_append(int argc, char** argv) { return write_or_append(argc, argv, true); }
 
 static void df_line(const char* mount_point, const fs::Info& info) {
-    console::printf("%-14s %-6s %-12.12s %9u %9u %9u%s\n", mount_point, info.type, info.label[0] ? info.label : "-",
-                    info.total_kb, info.total_kb - info.free_kb, info.free_kb, info.read_only ? "  (read-only)" : "");
+    console::printf("%-14s %-6s %-12.12s %9u %9u %9u", mount_point, info.type, info.label[0] ? info.label : "-",
+                    info.total_kb, info.total_kb - info.free_kb, info.free_kb);
+    if (info.read_only && !info.note) console::write("  (read-only)");
+    console::putc('\n');
+    if (info.note) console::printf("%15s(%s%s)\n", "", info.read_only ? "read-only: " : "", info.note);
 }
 
 int cmd_df(int, char**) {

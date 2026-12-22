@@ -159,7 +159,8 @@ def extract(image, start, count, out):
 
 
 def storage_tests(args, work):
-    """Extra disks: hd1 = MBR (FAT32 + NTFS), sd0 = GPT on AHCI (FAT32 + FAT16), hd2 = blank."""
+    """Extra disks: hd1 = MBR (FAT32 + NTFS), sd0 = GPT on AHCI (FAT32 + FAT16), hd2 = blank,
+    hd3 = exFAT, sd1 = NTFS left hibernated by Windows."""
     passed = failed = 0
 
     def check(name, cond, detail=""):
@@ -172,16 +173,19 @@ def storage_tests(args, work):
             print(f"  FAIL  {name}\n{detail}")
 
     disks = {}
-    for name in ("mbr", "gpt", "blank"):
+    for name in ("mbr", "gpt", "blank", "exfat", "hiber"):
         disks[name] = os.path.join(work, f"{name}.img")
         shutil.copy(os.path.join(args.testdisks, f"{name}.img"), disks[name])
     boot = os.path.join(work, "boot2.img")
     shutil.copy(args.image, boot)
     extra = ["-drive", f"format=raw,file={disks['mbr']},index=1,media=disk",
              "-drive", f"format=raw,file={disks['blank']},index=2,media=disk",
+             "-drive", f"format=raw,file={disks['exfat']},index=3,media=disk",
              "-device", "ahci,id=ahci",
              "-drive", f"id=s0,file={disks['gpt']},if=none,format=raw",
-             "-device", "ide-hd,drive=s0,bus=ahci.0"]
+             "-device", "ide-hd,drive=s0,bus=ahci.0",
+             "-drive", f"id=s1,file={disks['hiber']},if=none,format=raw",
+             "-device", "ide-hd,drive=s1,bus=ahci.1"]
     m = Machine(boot, args.qemu, extra=extra)
     try:
         m.wait_for(PROMPT, timeout=20)
@@ -205,6 +209,13 @@ def storage_tests(args, work):
         check("FAT32 mkdir + write", out == "written on fat32\n", repr(out))
         m.run("rm '/mnt/hd1p1/Long File Name.txt'")
 
+        check("auto-mounts exFAT", "exFAT volume on hd3p1 mounted at /mnt/hd3p1" in m.output, m.output[:1200])
+        check("NTFS on a clean volume is writable (existing files)",
+              "NTFS volume on hd1p2 mounted at /mnt/hd1p2 (existing files only)" in m.output, m.output[:1200])
+        check("NTFS left hibernated is read-only",
+              "NTFS volume on sd1p1 mounted at /mnt/sd1p1 (read-only: Windows is hibernated)" in m.output,
+              m.output[:1200])
+
         # NTFS
         out = m.run("ls /mnt/hd1p2")
         check("NTFS root listing", all(x in out for x in ("Documents", "many", "big.bin", "readme.txt")), out)
@@ -214,17 +225,65 @@ def storage_tests(args, work):
         check("NTFS large directory (index allocation)", "80 file(s)" in out and "file079.txt" in out, out[-300:])
         out = m.run("cat /mnt/hd1p2/many/file042.txt")
         check("NTFS lookup in large directory", out == "file number 42\n", repr(out))
-        out = m.run("write /mnt/hd1p2/x.txt no")
-        check("NTFS is read-only", "read-only" in out, out)
-        m.keys("edit /mnt/hd1p2/readme.txt\r", "[read-only]")
-        m.keys("x", "Read-only volume")
-        m.keys("\x13", "read-only volume")
-        m.keys("\x18", "Save changes?")
-        m.leave("n")
-        check("editor refuses to save on NTFS", True)
         m.run("cp /mnt/hd1p2/big.bin /mnt/hd1p1/copy.bin", timeout=30)
         out = m.run("ls /mnt/hd1p1")
         check("copy 1 MiB NTFS -> FAT32", re.search(r"copy\.bin\s+1048576", out) is not None, out)
+        # NTFS writing: existing files only
+        out = m.run("write /mnt/hd1p2/x.txt no")
+        check("NTFS refuses new files", "existing files only" in out, out)
+        out = m.run("rm /mnt/hd1p2/many/file001.txt") + m.run("mkdir /mnt/hd1p2/newdir")
+        check("NTFS refuses delete and mkdir", out.count("existing files only") == 2, out)
+        m.run("write /mnt/hd1p2/readme.txt changed by TextOS")
+        out = m.run("cat /mnt/hd1p2/readme.txt")
+        check("NTFS rewrite small file", out == "changed by TextOS\n", repr(out))
+        m.run("write /mnt/hd1p2/many/file042.txt forty two")
+        out = m.run("cat /mnt/hd1p2/many/file042.txt")
+        check("NTFS rewrite file in large directory", out == "forty two\n", repr(out))
+        m.run("cp /mnt/hd1p1/photos/big.bin /mnt/hd1p2/readme.txt", timeout=30)
+        out = m.run("ls /mnt/hd1p2")
+        check("NTFS grow resident file to 300 KiB", re.search(r"readme\.txt\s+307200", out) is not None, out)
+        m.run("cp /mnt/hd1p2/big.bin '/mnt/hd1p2/Documents/Report 2026.txt'", timeout=30)
+        m.run("write /mnt/hd1p2/big.bin now small")
+        out = m.run("ls /mnt/hd1p2") + m.run("ls /mnt/hd1p2/Documents")
+        check("NTFS shrink and grow non-resident files",
+              re.search(r"big\.bin\s+10\s", out) and re.search(r"Report 2026\.txt\s+1048576", out), out)
+        m.keys("edit /mnt/hd1p2/many/file007.txt\r", "file007.txt")
+        m.keys("Edited. ")
+        m.keys("\x13", "Saved")
+        m.leave("\x18")
+        out = m.run("cat /mnt/hd1p2/many/file007.txt")
+        check("editor saves an existing file on NTFS", out == "Edited. file number 7\n", repr(out))
+        out = m.run("write /mnt/sd1p1/notes.txt changed")
+        check("hibernated NTFS refuses writes", "read-only" in out, out)
+        out = m.run("cat /mnt/sd1p1/notes.txt")
+        check("hibernated NTFS still readable", out == "left by Windows\n", repr(out))
+
+        # exFAT
+        out = m.run("ls /mnt/hd3p1")
+        check("exFAT root listing", all(x in out for x in ("Holiday Photos", "deep", "lots", "big.bin", "caf?.txt")), out)
+        out = m.run("cat '/mnt/hd3p1/Holiday Photos/a very long file name for an exfat volume.txt'")
+        check("exFAT long name, any case", out == "long names are fine\n", repr(out))
+        out = m.run("cat /mnt/hd3p1/deep/a/b/c.txt") + m.run("cat /mnt/hd3p1/caf?.txt")
+        check("exFAT nested folders and non-ASCII name", out == "three levels down\naccent\n", repr(out))
+        out = m.run("ls /mnt/hd3p1/lots")
+        check("exFAT folder over several clusters", "60 file(s)" in out, out[-200:])
+        m.run("write '/mnt/hd3p1/Notes from TextOS.txt' a long name written by TextOS")
+        m.run("write /mnt/hd3p1/hello.txt replaced")
+        m.run("mkdir '/mnt/hd3p1/New Folder'")
+        m.run("cp /mnt/hd3p1/big.bin '/mnt/hd3p1/New Folder/big copy.bin'", timeout=30)
+        m.run("mv '/mnt/hd3p1/Notes from TextOS.txt' '/mnt/hd3p1/New Folder/Renamed Notes.txt'")
+        m.run("mv /mnt/hd3p1/deep /mnt/hd3p1/Deeper")
+        m.confirm("rm -r /mnt/hd3p1/lots")
+        for i in range(45):                    # grows the folder past one cluster
+            m.run(f"write '/mnt/hd3p1/New Folder/entry number {i}.txt' entry {i}")
+        out = m.run("ls '/mnt/hd3p1/New Folder'")
+        check("exFAT create, copy, rename into folder, grow folder",
+              "47 file(s)" in out and "Renamed Notes.txt" in out and re.search(r"big copy\.bin\s+716800", out), out[-400:])
+        out = m.run("cat '/mnt/hd3p1/New Folder/Renamed Notes.txt'") + m.run("cat /mnt/hd3p1/hello.txt")
+        check("exFAT read back", out == "a long name written by TextOS\nreplaced\n", repr(out))
+        out = m.run("ls /mnt/hd3p1")
+        check("exFAT rename folder and rm -r", "Deeper" in out and "lots" not in out, out)
+
         out = m.run("df")
         check("df shows all volumes", all(x in out for x in ("NTFS", "WINDATA", "USBDATA", "GPTVOL")), out)
 
@@ -256,6 +315,14 @@ def storage_tests(args, work):
         check("rmpart", "Deleted hd2p2" in out, out)
         out = m.run("parts hd2")
         check("partition list after rmpart", "hd2p1" in out and "hd2p2" not in out, out)
+        out = m.run("mkpart hd2 rest exfat")
+        check("mkpart exfat", "Created hd2p2" in out and "format hd2p2 exfat" in out, out)
+        out = m.confirm("format hd2p2 exfat PHOTOS", timeout=60)
+        check("format exFAT", "is exFAT, mounted at /mnt/hd2p2" in out, out)
+        m.run("mkdir /mnt/hd2p2/DCIM")
+        m.run("write /mnt/hd2p2/DCIM/first.txt on a fresh exFAT volume")
+        out = m.run("cat /mnt/hd2p2/DCIM/first.txt")
+        check("use the new exFAT volume", out == "on a fresh exFAT volume\n", repr(out))
 
         m.send("shutdown\r")
         m.proc.wait(timeout=10)
@@ -285,6 +352,34 @@ def storage_tests(args, work):
     if shutil.which("sgdisk"):
         r = subprocess.run(["sgdisk", "-v", disks["blank"]], capture_output=True, text=True)
         check("host: GPT written by TextOS verifies (sgdisk -v)", "No problems found" in r.stdout, r.stdout)
+        info = subprocess.run(["sgdisk", "-i", "2", disks["blank"]], capture_output=True, text=True).stdout
+        if shutil.which("fsck.exfat") and "First sector: " in info:
+            first = int(info.split("First sector: ")[1].split()[0])
+            last = int(info.split("Last sector: ")[1].split()[0])
+            extract(disks["blank"], first, last - first + 1, part)
+            r = subprocess.run(["fsck.exfat", "-n", part], capture_output=True, text=True)
+            check("host: exFAT formatted by TextOS is clean (fsck.exfat)", r.returncode == 0 and "clean" in r.stdout,
+                  r.stdout + r.stderr)
+    if shutil.which("fsck.exfat"):
+        extract(disks["exfat"], 2048, 48 * 2048 - 2048, part)
+        r = subprocess.run(["fsck.exfat", "-n", part], capture_output=True, text=True)
+        check("host: exFAT written by TextOS is clean (fsck.exfat)",
+              r.returncode == 0 and "clean" in r.stdout, r.stdout + r.stderr)
+    if shutil.which("ntfscat") and shutil.which("ntfsresize"):
+        extract(disks["mbr"], 100352, 96 * 2048 - 100352, part)
+        r = subprocess.run(["ntfsresize", "-i", "-f", part], capture_output=True, text=True)
+        check("host: NTFS cluster accounting matches $Bitmap (ntfsresize)",
+              r.returncode == 0 and "Space in use" in r.stdout and "failed" not in r.stdout + r.stderr,
+              r.stdout + r.stderr)
+        def ntcat(name):
+            return subprocess.run(["ntfscat", part, name], capture_output=True).stdout
+        check("host: NTFS file grown by TextOS", ntcat("readme.txt") == PATTERN(300 * 1024))
+        check("host: NTFS file shrunk by TextOS", ntcat("big.bin") == b"now small\n")
+        check("host: NTFS file grown to 1 MiB", ntcat("Documents/Report 2026.txt") == PATTERN(1024 * 1024))
+        check("host: NTFS edits in a large directory",
+              ntcat("many/file042.txt") == b"forty two\n" and ntcat("many/file007.txt") == b"Edited. file number 7\n")
+        r = subprocess.run(["ntfsfix", "-n", part], capture_output=True, text=True)
+        check("host: ntfsfix -n finds no problems", r.returncode == 0 and "successfully" in r.stdout, r.stdout + r.stderr)
     return passed, failed
 
 

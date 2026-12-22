@@ -9,7 +9,7 @@ namespace partition {
 enum class Scheme { NONE, MBR, GPT, WHOLE_DISK };   // WHOLE_DISK: a file system with no table
 
 // Partition kinds the tools can create (maps to an MBR type byte and a GPT type GUID).
-enum class Kind { FAT16, FAT32, NTFS, LINUX, OTHER };
+enum class Kind { FAT16, FAT32, NTFS, EXFAT, LINUX, OTHER };
 
 class Partition : public BlockDevice {
 public:

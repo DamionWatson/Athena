@@ -76,7 +76,7 @@ bool is_zero(const uint8_t* p, int n) { for (int i = 0; i < n; ++i) if (p[i]) re
 
 // A boot sector of a file system directly on the disk (no partition table)?
 bool looks_like_vbr(const uint8_t* s) {
-    if (!memcmp(s + 3, "NTFS    ", 8)) return true;
+    if (!memcmp(s + 3, "NTFS    ", 8) || !memcmp(s + 3, "EXFAT   ", 8)) return true;
     bool jump = s[0] == 0xEB || s[0] == 0xE9;
     uint16_t bps = static_cast<uint16_t>(s[11] | (s[12] << 8));
     return jump && bps == 512 && (!memcmp(s + 54, "FAT", 3) || !memcmp(s + 82, "FAT", 3));
@@ -199,7 +199,7 @@ uint8_t mbr_type_for(partition::Kind k) {
     switch (k) {
         case partition::Kind::FAT16: return 0x06;
         case partition::Kind::FAT32: return 0x0C;
-        case partition::Kind::NTFS: return 0x07;
+        case partition::Kind::NTFS: case partition::Kind::EXFAT: return 0x07;
         case partition::Kind::LINUX: return 0x83;
         default: return 0xDA;
     }
@@ -450,6 +450,7 @@ bool parse_kind(const char* s, Kind* out) {
     if (!strcmp(s, "fat16")) *out = Kind::FAT16;
     else if (!strcmp(s, "fat32")) *out = Kind::FAT32;
     else if (!strcmp(s, "ntfs")) *out = Kind::NTFS;
+    else if (!strcmp(s, "exfat")) *out = Kind::EXFAT;
     else if (!strcmp(s, "linux")) *out = Kind::LINUX;
     else return false;
     return true;

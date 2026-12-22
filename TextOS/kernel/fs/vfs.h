@@ -12,7 +12,7 @@ enum Error : int {
     OK = 0, ERR_NOT_FOUND = -1, ERR_EXISTS = -2, ERR_NOT_DIR = -3, ERR_IS_DIR = -4,
     ERR_NOT_EMPTY = -5, ERR_NO_SPACE = -6, ERR_BAD_NAME = -7, ERR_IO = -8,
     ERR_NOT_MOUNTED = -9, ERR_INVALID = -10, ERR_NO_MEMORY = -11, ERR_READ_ONLY = -12,
-    ERR_UNSUPPORTED = -13, ERR_CROSS_VOLUME = -14, ERR_TOO_BIG = -15,
+    ERR_UNSUPPORTED = -13, ERR_CROSS_VOLUME = -14, ERR_TOO_BIG = -15, ERR_EXISTING_ONLY = -16,
 };
 const char* strerror(int err);
 
@@ -31,6 +31,7 @@ struct Info {
     bool read_only;
     uint32_t cluster_bytes;
     uint32_t total_kb, free_kb;
+    const char* note = nullptr; // e.g. why a volume is read-only
 };
 
 using ListFn = bool (*)(const DirEntry& e, void* ctx);   // return false to stop
@@ -42,6 +43,8 @@ public:
     virtual ~FileSystem() = default;
     virtual const char* type() const = 0;
     virtual bool read_only() const { return false; }
+    // false where files can be changed but not created, deleted or renamed (NTFS)
+    virtual bool can_create() const { return !read_only(); }
     virtual int info(Info* out) = 0;
     virtual int stat(const char* path, DirEntry* out) = 0;
     virtual int list(const char* path, ListFn fn, void* ctx) = 0;
@@ -52,7 +55,7 @@ public:
     virtual int rename(const char*, const char*) { return ERR_READ_ONLY; }
 };
 
-// Detects the file system on a device (FAT12/16/32, NTFS). nullptr if none.
+// Detects the file system on a device (FAT12/16/32, NTFS, exFAT). nullptr if none.
 FileSystem* probe(BlockDevice* dev);
 
 // ---- mounts ----

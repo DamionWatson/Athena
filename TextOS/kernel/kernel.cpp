@@ -54,8 +54,10 @@ void banner(uint32_t boot_drive) {
         const fs::Mount* m = fs::mount_at(i);
         fs::Info info;
         if (m->fs->info(&info) != fs::OK) continue;
-        console::printf("  %s volume on %s mounted at %s%s%s\n", info.type, m->dev->name,
-                        m->name[0] ? "/mnt/" : "/", m->name, info.read_only ? " (read-only)" : "");
+        console::printf("  %s volume on %s mounted at %s%s", info.type, m->dev->name, m->name[0] ? "/mnt/" : "/", m->name);
+        if (info.read_only) console::printf(info.note ? " (read-only: %s)" : " (read-only)", info.note);
+        else if (info.note) console::printf(" (%s)", info.note);
+        console::putc('\n');
     }
     if (!fs::mounted()) console::write("No boot volume found. File commands are unavailable.\n");
     console::write("Type 'help' for a list of commands.\n\n");
