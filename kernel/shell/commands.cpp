@@ -126,8 +126,11 @@ int cmd_crash(int argc, char** argv) {
 
 int cmd_reboot(int, char**) {
     console::write("Rebooting...\n");
-    while (inb(0x64) & 0x02) {}
+    for (int i = 0; i < 100000 && (inb(0x64) & 0x02); ++i) {}
     outb(0x64, 0xFE);             // pulse CPU reset line via the keyboard controller
+    for (int i = 0; i < 1000000; ++i) io_wait();
+    outb(0xCF9, 0x02);            // PCs without a keyboard controller: reset control register
+    outb(0xCF9, 0x06);
     for (;;) cpu_halt();
 }
 

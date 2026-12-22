@@ -3,7 +3,7 @@ Help topics. Type 'help <topic>' to read one:
   keys      keys that work at the shell prompt
   shell     command lines: quoting, | more, > and >> redirection
   storage   disks, partitions, volumes under /mnt, formatting
-  usb       putting TextOS on a USB stick and booting a real PC
+  usb       putting TextOS on a USB stick, BIOS and UEFI PCs
 
 Every command also has a page: 'help ls', 'help files', 'help edit'...
 'help' on its own lists all commands.

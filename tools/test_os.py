@@ -20,24 +20,34 @@ import threading
 import time
 
 PROMPT = re.compile(r"textos:(/[^\r\n>]*)> ")
+OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+OVMF_VARS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fsutil import open_fs  # noqa: E402
 
 
 class Machine:
-    def __init__(self, image, qemu, snapshot=False, extra=(), usb=False):
+    def __init__(self, image, qemu, snapshot=False, extra=(), usb=False, uefi=False):
         self.tmp = tempfile.mkdtemp(prefix="textos-")
         self.monitor_path = os.path.join(self.tmp, "monitor.sock")
-        if usb:      # boot from an emulated USB stick (SeaBIOS USB boot; no IDE disk)
+        if usb:      # boot from an emulated USB stick (firmware USB boot; no other disk)
             drive = ["-usb", "-drive", f"if=none,id=stick,format=raw,file={image}",
                      "-device", "usb-storage,drive=stick,bootindex=1"]
         else:
             drive = ["-drive", f"format=raw,file={image}"]
+        if uefi:     # UEFI firmware (OVMF) on a 64-bit PC; the loader starts the 32-bit kernel
+            vars_copy = os.path.join(self.tmp, "ovmf_vars.fd")
+            shutil.copy(OVMF_VARS, vars_copy)
+            qemu = "qemu-system-x86_64"
+            drive = ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+                     "-drive", f"if=pflash,format=raw,file={vars_copy}"] + drive
+            if not usb:
+                drive = ["-machine", "q35"] + drive        # q35: the disk is on an AHCI (SATA) controller
         self.proc = subprocess.Popen(
             [qemu] + drive + ["-display", "none",
              "-serial", "stdio", "-monitor", f"unix:{self.monitor_path},server,nowait",
-             "-no-reboot", "-m", "64"] + (["-snapshot"] if snapshot else []) + list(extra),
+             "-no-reboot", "-m", "256" if uefi else "64"] + (["-snapshot"] if snapshot else []) + list(extra),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.output = ""
         self.lock = threading.Lock()
@@ -275,6 +285,95 @@ def storage_tests(args, work):
     if shutil.which("sgdisk"):
         r = subprocess.run(["sgdisk", "-v", disks["blank"]], capture_output=True, text=True)
         check("host: GPT written by TextOS verifies (sgdisk -v)", "No problems found" in r.stdout, r.stdout)
+    return passed, failed
+
+
+def screen_has_text(ppm_path):
+    """True if a QEMU screendump (binary PPM) has a good number of non-black pixels."""
+    with open(ppm_path, "rb") as f:
+        data = f.read()
+    parts = data.split(b"\n", 3)                  # P6, "w h", 255, pixels
+    pixels = parts[3]
+    lit = sum(1 for i in range(0, len(pixels), 3) if pixels[i] or pixels[i + 1] or pixels[i + 2])
+    return lit > 2000
+
+
+def uefi_tests(args, work):
+    passed = failed = 0
+
+    def check(name, cond, detail=""):
+        nonlocal passed, failed
+        if cond:
+            passed += 1
+            print(f"  PASS  {name}")
+        else:
+            failed += 1
+            print(f"  FAIL  {name}\n{detail}")
+
+    # 1. UEFI PC with the TextOS disk on a SATA (AHCI) controller.
+    img = os.path.join(work, "uefi.img")
+    shutil.copy(args.image, img)
+    m = Machine(img, args.qemu, uefi=True)
+    try:
+        m.wait_for(PROMPT, timeout=90)
+        check("UEFI: loader runs from /EFI/BOOT/BOOTX64.EFI", "TextOS UEFI loader" in m.output, m.output[-1500:])
+        check("UEFI: kernel started by the loader", "Booted by UEFI" in m.output, m.output[-1500:])
+        check("UEFI: SATA boot disk driven natively", "FAT16 volume on sd0p1 mounted at /" in m.output, m.output[-1500:])
+        out = m.run("mem")
+        kb = int(re.search(r"Physical memory : (\d+) KiB", out).group(1))
+        check("UEFI: memory size from the UEFI memory map", 200 * 1024 < kb <= 256 * 1024, out)
+        m.run("write /uefi.txt written after a UEFI boot")
+        out = m.run("cat /uefi.txt")
+        check("UEFI: write and read a file", out == "written after a UEFI boot\n", repr(out))
+        t0 = time.time()
+        m.run("sleep 1000")
+        elapsed = time.time() - t0
+        check("UEFI: timer (PIT) works", 0.9 <= elapsed <= 2.5, f"took {elapsed:.2f}s")
+        m.keys("files\r", "TextOS Files")
+        time.sleep(0.5)
+        shot = os.path.join(work, "uefi.ppm")
+        m.screendump(shot)
+        check("UEFI: text drawn on the graphics framebuffer", os.path.exists(shot) and screen_has_text(shot))
+        m.leave("q")
+        m.send("shutdown\r")
+        m.proc.wait(timeout=10)
+        check("UEFI: shutdown powers off", True)
+    except (AssertionError, subprocess.TimeoutExpired, AttributeError) as e:
+        failed += 1
+        print(f"  FAIL  {e}")
+    finally:
+        m.close()
+    try:
+        _, fs = open_fs(img)
+        check("UEFI: host reads the file TextOS wrote", fs.read_file("/uefi.txt") == b"written after a UEFI boot\n")
+    except Exception as e:  # noqa: BLE001
+        check("UEFI: host-side image check", False, repr(e))
+
+    # 2. UEFI PC booting from a USB stick: no native driver, so the loader's copy (rd0) is used.
+    img = os.path.join(work, "uefi-usb.img")
+    shutil.copy(args.image, img)
+    m = Machine(img, args.qemu, uefi=True, usb=True)
+    try:
+        m.wait_for(PROMPT, timeout=90)
+        check("UEFI USB: boot disk copy in memory used", "Disk rd0: copy of the boot disk in memory" in m.output,
+              m.output[-1500:])
+        check("UEFI USB: FAT16 volume mounted at /", "FAT16 volume on rd0p1 mounted at /" in m.output, m.output[-1500:])
+        out = m.run("cat /readme.txt")
+        check("UEFI USB: read a file", "Welcome to TextOS!" in out, out)
+        m.run("write /ram.txt kept in memory")
+        out = m.run("cat /ram.txt")
+        check("UEFI USB: files can be written (in memory)", out == "kept in memory\n", repr(out))
+    except AssertionError as e:
+        failed += 1
+        print(f"  FAIL  {e}")
+    finally:
+        m.close()
+    try:
+        _, fs = open_fs(img)
+        names = [e.name.lower() for e in fs.listdir("/")]
+        check("UEFI USB: the stick itself is not changed", "ram.txt" not in names, names)
+    except Exception as e:  # noqa: BLE001
+        check("UEFI USB: host-side image check", False, repr(e))
     return passed, failed
 
 
@@ -620,6 +719,14 @@ def main():
               fs.read_file("/usbdocs/about.txt") == orig.read_file("/docs/about.txt"))
     except Exception as e:  # noqa: BLE001
         check("host-side USB image check", False, repr(e))
+
+    # UEFI boot (OVMF firmware): the loader in /EFI/BOOT/BOOTX64.EFI starts the same kernel.
+    if os.path.exists(OVMF_CODE) and shutil.which("qemu-system-x86_64"):
+        p, f = uefi_tests(args, work)
+        passed += p
+        failed += f
+    else:
+        print("  SKIP  UEFI tests (needs qemu-system-x86_64 and OVMF)")
 
     # A CPU exception must show the panic screen (needs a fresh machine: it halts).
     m = Machine(args.image, args.qemu, snapshot=True)

@@ -8,6 +8,10 @@ Layout (512-byte sectors):
 
 Because the data partition is plain FAT16, the image can be opened with
 Windows/Linux tools, or with tools/fsutil.py on any OS.
+
+With --efi, the UEFI loader is also copied to /EFI/BOOT/BOOTX64.EFI on that
+partition, so the same image boots on BIOS PCs (through the MBR boot code) and
+on UEFI PCs (the firmware looks for that file on removable and fixed disks).
 """
 import argparse
 import os
@@ -25,7 +29,8 @@ MAX_KERNEL_SECTORS = (0x80000 - 0x10000) // SECTOR   # low-memory load window
 FAT16_TYPE = 0x06
 
 
-def build(boot: bytes, kernel: bytes, size_mb: int, files_dir: str | None, label: str) -> bytearray:
+def build(boot: bytes, kernel: bytes, size_mb: int, files_dir: str | None, label: str,
+          efi: bytes | None = None) -> bytearray:
     if len(boot) != SECTOR or boot[510:512] != b"\x55\xaa":
         sys.exit("boot sector must be exactly 512 bytes and end with 0x55AA")
     if any(boot[PART_TABLE:510]):
@@ -48,6 +53,10 @@ def build(boot: bytes, kernel: bytes, size_mb: int, files_dir: str | None, label
     image[SECTOR:SECTOR + len(kernel)] = kernel
 
     fs = Fat16.format(image, PART_START, part_sectors, label=label)
+    if efi:
+        fs.mkdir("/EFI")
+        fs.mkdir("/EFI/BOOT")
+        fs.write_file("/EFI/BOOT/BOOTX64.EFI", efi)
     if files_dir:
         copy_tree(fs, files_dir, "")
     return image, kernel_sectors, fs
@@ -72,6 +81,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--boot", required=True, help="boot sector binary (512 bytes)")
     ap.add_argument("--kernel", required=True, help="kernel flat binary")
+    ap.add_argument("--efi", help="UEFI loader to store as /EFI/BOOT/BOOTX64.EFI")
     ap.add_argument("--files", help="directory whose contents are copied into the FAT16 partition")
     ap.add_argument("--size", type=int, default=16, help="image size in MiB (default 16)")
     ap.add_argument("--label", default="TEXTOS", help="volume label")
@@ -82,7 +92,11 @@ def main() -> None:
         boot = f.read()
     with open(args.kernel, "rb") as f:
         kernel = f.read()
-    image, ks, fs = build(boot, kernel, args.size, args.files, args.label)
+    efi = None
+    if args.efi:
+        with open(args.efi, "rb") as f:
+            efi = f.read()
+    image, ks, fs = build(boot, kernel, args.size, args.files, args.label, efi)
     with open(args.output, "wb") as f:
         f.write(image)
     free_kb = fs.free_clusters() * fs.cluster_bytes // 1024

@@ -52,14 +52,24 @@ start:
     jbe .count_ok
     mov ax, CHUNK
 .count_ok:
-    mov [dap_count], ax
     push ax
     push cx
+    mov bp, ax
+    mov di, 4                    ; tries: USB sticks sometimes fail the first read
+.retry:
+    mov [dap_count], bp          ; (a failed call may have changed it)
     mov si, dap
     mov ah, 0x42
     mov dl, [boot_drive]
     int 0x13
-    jc disk_error
+    jnc .read_ok
+    dec di
+    jz disk_error
+    xor ah, ah                   ; reset the drive, then try again
+    mov dl, [boot_drive]
+    int 0x13
+    jmp .retry
+.read_ok:
     pop cx
     pop ax
     sub cx, ax
