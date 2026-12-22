@@ -1,13 +1,28 @@
 # TextOS
 
-A small text-based operating system for x86 PCs.
+A small text-based operating system for x86 PCs. One disk image boots on BIOS PCs and on UEFI PCs.
 
 * **Assembly** (NASM): the boot sector, the kernel entry point, interrupt stubs and the real-mode BIOS call thunk.
-* **C++** (freestanding C++17, no exceptions/RTTI): the kernel, drivers and all user-facing programs.
+* **C++** (freestanding C++17, no exceptions/RTTI): the kernel, drivers and all user-facing programs, and the
+  64-bit UEFI loader.
 * **Python**: build and test tooling. It builds the disk image (and, from milestone 3, formats the
   file system and copies files into it) and boots the OS in QEMU to test it automatically.
 
-## Status: version 1.0, all six milestones done
+## Status: version 1.1, all six milestones done, plus UEFI boot
+
+### How it boots
+
+* **BIOS PCs** (and UEFI PCs in Legacy/CSM mode): the MBR boot sector loads the kernel and switches
+  to 32-bit protected mode.
+* **UEFI PCs**: the firmware runs `\EFI\BOOT\BOOTX64.EFI` from the FAT16 partition. This 64-bit
+  loader (`efi/`) keeps the firmware's graphics mode, copies the TextOS disk into memory, picks a free
+  block of RAM for the heap from the UEFI memory map, leaves the firmware, switches the CPU from long
+  mode to 32-bit protected mode and starts the same kernel (it is embedded in the loader). There is no
+  VGA text mode on UEFI, so the kernel draws its 80x25 text screen on the graphics framebuffer with a
+  built-in 8x16 font, scaled up on large screens.
+* Secure Boot must be off (the loader is not signed). After a UEFI boot from a USB stick TextOS works
+  on the in-memory copy (`rd0`): changes are lost at power-off. IDE and SATA disks are written for real
+  either way. The keyboard must be PS/2 or emulated by the firmware's USB legacy support.
 
 The OS boots from a raw disk image, switches to 32-bit protected mode, and runs an interactive shell
 with line editing and command history. The boot disk has an MBR partition table: the kernel lives in
@@ -88,12 +103,13 @@ redirection, help pages on disk, recursive copy/delete, USB boot through the BIO
 
 ## Build and run
 
-You need `nasm`, `g++` (able to compile with `-m32`), GNU `ld`/`objcopy`, `make`, `python3`
-and `qemu-system-i386`.
+You need `nasm`, `g++` (able to compile with `-m32`), GNU `ld`/`objcopy`, `make`, `python3`,
+`clang` and `lld` (for the UEFI loader) and `qemu-system-i386`. UEFI tests also need
+`qemu-system-x86_64` and OVMF.
 
 ```sh
 # Debian / Ubuntu / WSL
-sudo apt install build-essential nasm python3 qemu-system-x86
+sudo apt install build-essential nasm python3 clang lld qemu-system-x86 ovmf
 # only for make test-storage:
 sudo apt install mtools dosfstools ntfs-3g gdisk fdisk
 
@@ -102,7 +118,8 @@ make run        # boots it in a QEMU window (serial output mirrored to this term
                 # extra disks: qemu-system-i386 -drive format=raw,file=build/textos.img \
                 #   -drive format=raw,file=other.img,index=1
 make run-serial # boots headless; use the shell from this terminal
-make test       # automated tests (73 checks, including a USB boot)
+make run-uefi   # boots it with UEFI firmware (OVMF) in QEMU
+make test       # automated tests (87 checks: BIOS, USB, UEFI disk and UEFI USB boots)
 make test-storage  # + 31 storage checks with extra FAT32/NTFS/GPT/AHCI disks (Linux)
 ```
 
@@ -122,24 +139,27 @@ On macOS, `brew install nasm qemu x86_64-elf-gcc` and build with `make CXX=x86_6
 1. Write `build/textos.img` to a USB stick as a raw image: Rufus in "DD image" mode or
    balenaEtcher on Windows, `sudo dd if=build/textos.img of=/dev/sdX bs=4M conv=fsync` on Linux.
    This erases the stick.
-2. Turn on Legacy/CSM boot in the PC's firmware settings (UEFI-only PCs cannot boot TextOS).
-3. Choose the stick in the boot menu. The banner should say `Disk bd0: BIOS disk 0x80` and
-   `FAT16 volume on bd0p1 mounted at /`. `help usb` in TextOS has the same steps.
+2. Choose the stick in the boot menu. On a UEFI PC, turn Secure Boot off first. The first line
+   says `Booted by UEFI` or `Booted from BIOS drive 0x80`. `help usb` in TextOS has the same steps.
 
-`make test` checks this path in QEMU by booting the image from an emulated USB stick with no IDE
-disk attached (SeaBIOS USB boot).
+`make test` checks these paths in QEMU: a BIOS boot from an emulated USB stick (SeaBIOS), and UEFI
+boots (OVMF) from a SATA disk and from a USB stick.
 
 ## Layout
 
 ```
 boot/boot.asm          MBR boot sector: loads kernel, enables A20, enters protected mode
 boot/bios16.asm        real-mode thunk: lets the kernel call BIOS interrupts (INT 13h for USB boot)
+efi/loader.cpp         UEFI loader (BOOTX64.EFI): graphics, memory map, disk copy, starts the kernel
+efi/trampoline.asm     64-bit long mode -> 32-bit protected mode switch, jump to the kernel
+efi/efi.h              the parts of the UEFI specification the loader uses
+kernel/boot/           boot info handed over by the UEFI loader
 kernel/arch/entry.asm  kernel entry: stack, zero .bss, C++ constructors, kmain()
 kernel/arch/isr_stubs.asm  interrupt entry stubs, GDT/IDT loading
 kernel/arch/           interrupts.cpp (GDT, IDT, dispatch, panic screen), pic.cpp, bios.cpp (BIOS calls)
 kernel/kernel.cpp      kmain: initialise drivers, start the shell
-kernel/drivers/        VGA text, PS/2 keyboard, serial, PIT timer + speaker, RTC, PCI, ATA (IDE), AHCI (SATA),
-                       BIOS disk (boot disk without a native driver, e.g. USB)
+kernel/drivers/        VGA text or framebuffer text (8x16 font), PS/2 keyboard, serial, PIT timer + speaker, RTC, PCI, ATA (IDE), AHCI (SATA),
+                       BIOS disk and RAM disk (boot disk without a native driver, e.g. USB)
 kernel/block/          block devices, MBR/GPT partition tables
 kernel/lib/            string functions, console + printf
 kernel/fs/             VFS + mounts, FAT12/16/32, NTFS (read-only), volume scanning, paths, tree copy/delete
@@ -149,7 +169,7 @@ kernel/ui/             full-screen text UI layer (VGA + ANSI on serial)
 kernel/apps/           full-screen programs: editor, file explorer
 kernel/linker.ld       kernel loaded at physical 0x10000
 rootfs/                files copied into the FAT16 partition (help pages in rootfs/help)
-tools/mkimage.py       builds the disk image: MBR + kernel + formatted FAT16 partition
+tools/mkimage.py       builds the disk image: MBR + kernel + formatted FAT16 partition + BOOTX64.EFI
 tools/fat16.py         FAT16 library (format, read, write) used by the tools and tests
 tools/fsutil.py        ls/cat/get/put/mkdir/rm files inside an image from the host
 tools/test_os.py       boots in QEMU and drives the shell over serial
@@ -167,7 +187,7 @@ tools/mktestdisks.py   builds FAT32/NTFS/GPT test disks (Linux) for `make test-s
 | 0x10000 – 0x7FFFF  | kernel image + .bss (max 448 KiB)    |
 | < 0x90000          | kernel stack (grows down)            |
 | 0xB8000            | VGA text buffer                      |
-| 0x100000 –         | kernel heap (memory − 2 MiB, 3–64 MiB) |
+| 0x100000 –         | kernel heap (BIOS: memory − 2 MiB, 3–64 MiB; UEFI: biggest free block, up to 64 MiB) |
 
 ## Disk layout
 
@@ -175,4 +195,4 @@ tools/mktestdisks.py   builds FAT32/NTFS/GPT test disks (Linux) for `make test-s
 |-----------------|-------------------------------------------------|
 | 0               | MBR: boot code, kernel size at 0x1B0, partition table |
 | 1 – 2047        | kernel (max 896 sectors used)                   |
-| 2048 – end      | FAT16 partition (type 0x06), 2 KiB clusters     |
+| 2048 – end      | FAT16 partition (type 0x06), 2 KiB clusters, holds /EFI/BOOT/BOOTX64.EFI |

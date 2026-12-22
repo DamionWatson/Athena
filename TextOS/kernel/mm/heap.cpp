@@ -1,4 +1,5 @@
 #include "heap.h"
+#include "../boot/boot.h"
 #include "../include/io.h"
 
 namespace {
@@ -88,6 +89,7 @@ size_t free_blocks() {
 static uint8_t cmos(uint8_t reg) { outb(0x70, reg); return inb(0x71); }
 
 uint32_t detect_memory_kb() {
+    if (const BootInfo* bi = boot::info()) return bi->memory_kb;   // UEFI memory map
     uint32_t ext_kb = cmos(0x30) | (cmos(0x31) << 8);               // 1M..16M (KiB)
     uint32_t high64k = cmos(0x34) | (cmos(0x35) << 8);              // above 16M (64 KiB units)
     if (high64k) return 16 * 1024 + high64k * 64;
