@@ -2,6 +2,7 @@
 #include "path.h"
 #include "fat.h"
 #include "ntfs.h"
+#include "exfat.h"
 #include "../lib/string.h"
 
 namespace {
@@ -67,14 +68,15 @@ const char* strerror(int err) {
         case ERR_IS_DIR: return "is a directory";
         case ERR_NOT_EMPTY: return "directory not empty";
         case ERR_NO_SPACE: return "no space left";
-        case ERR_BAD_NAME: return "invalid name (new files need 8.3 names like NOTES.TXT)";
+        case ERR_BAD_NAME: return "invalid name (on FAT, new files need 8.3 names like NOTES.TXT)";
         case ERR_IO: return "disk I/O error";
         case ERR_NOT_MOUNTED: return "no file system mounted";
         case ERR_NO_MEMORY: return "out of memory";
         case ERR_READ_ONLY: return "read-only file system";
-        case ERR_UNSUPPORTED: return "not supported (compressed or encrypted file?)";
+        case ERR_UNSUPPORTED: return "not supported for this file (compressed, encrypted, sparse or very fragmented?)";
         case ERR_CROSS_VOLUME: return "cannot move a directory to another volume";
         case ERR_TOO_BIG: return "too big for this operation";
+        case ERR_EXISTING_ONLY: return "NTFS: TextOS can change existing files only";
         default: return "invalid operation";
     }
 }
@@ -82,6 +84,7 @@ const char* strerror(int err) {
 FileSystem* probe(BlockDevice* dev) {
     if (FileSystem* f = FatFs::probe(dev)) return f;
     if (FileSystem* f = NtfsFs::probe(dev)) return f;
+    if (FileSystem* f = ExfatFs::probe(dev)) return f;
     return nullptr;
 }
 
@@ -205,7 +208,7 @@ int rename(const char* from, const char* to) {
     int r = a->fs->stat(in_from, &st);
     if (r) return r;
     if (st.is_dir) return ERR_CROSS_VOLUME;
-    if (a->fs->read_only()) return ERR_READ_ONLY;
+    if (!a->fs->can_create()) return a->fs->read_only() ? ERR_READ_ONLY : ERR_EXISTING_ONLY;
     char dest[path::MAX];
     strncpy(dest, to, path::MAX - 1);
     dest[path::MAX - 1] = 0;

@@ -2,4 +2,5 @@ TextOS to-do
 - done: bootloader, shell, FAT16, disks and partitions, text editor,
   file explorer, tab completion, paging, help pages, USB boot
 - later: a native USB driver (for sticks plugged in after boot)
-- later: writing NTFS, long names for new files
+- done: exFAT, changing existing files on NTFS
+- later: new files on NTFS, long names for new FAT files

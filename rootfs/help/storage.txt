@@ -5,12 +5,16 @@ TextOS finds IDE and SATA (AHCI) disks when it starts.
   parts                   list partitions and where they are mounted
 
 The boot volume is mounted at /. Every other volume it can read is
-mounted at /mnt/<partition>, e.g. /mnt/hd1p1. FAT12, FAT16 and FAT32
-volumes can be read and written; NTFS volumes are read-only.
+mounted at /mnt/<partition>, e.g. /mnt/hd1p1.
+  FAT12/16/32  read and write
+  exFAT        read and write (big USB sticks, SD cards)
+  NTFS         read; existing files can be changed, but files cannot be
+               created, deleted or renamed. If Windows is hibernated or
+               used Fast Startup, the volume is read-only ('df' says why).
 
 Changing disks (each asks you to type 'yes' first, and the boot disk
 is never changed):
   mklabel <disk> mbr|gpt               new, empty partition table
   mkpart <disk> <size|rest> <type>     add a partition (size like 100M)
   rmpart <partition>                   remove a partition
-  format <partition> fat16|fat32 [label]
+  format <partition> fat16|fat32|exfat [label]

@@ -1,4 +1,7 @@
-format <partition> fat16|fat32 [label]
+format <partition> fat16|fat32|exfat [label]
 
-Creates an empty FAT file system on a partition and mounts it under /mnt.
+Creates an empty file system on a partition and mounts it under /mnt.
 Everything on the partition is lost. Asks you to type 'yes'.
+  fat16   small partitions (up to about 4 GiB)
+  fat32   needs at least about 33 MiB
+  exfat   any size; long file names; files over 4 GiB on other PCs

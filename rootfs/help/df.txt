@@ -1,3 +1,5 @@
 df
 
 Shows each mounted volume with its type, label, size and free space.
+A note at the end of a line says when a volume is read-only and why,
+or "existing files only" for NTFS volumes TextOS can change.

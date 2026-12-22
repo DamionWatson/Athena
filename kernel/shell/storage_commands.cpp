@@ -4,6 +4,7 @@
 #include "../block/partition.h"
 #include "../fs/vfs.h"
 #include "../fs/fat.h"
+#include "../fs/exfat.h"
 #include "../fs/volumes.h"
 #include "../lib/console.h"
 #include "../lib/string.h"
@@ -116,7 +117,7 @@ int cmd_mkpart(int argc, char** argv) {
     partition::Kind kind;
     uint32_t size;
     if (argc < 4 || !parse_size(argv[2], &size) || !partition::parse_kind(argv[3], &kind)) {
-        console::write("usage: mkpart <disk> <size|rest> fat16|fat32|ntfs|linux   (size: 64M, 2G, ...)\n");
+        console::write("usage: mkpart <disk> <size|rest> fat16|fat32|exfat|ntfs|linux   (size: 64M, 2G, ...)\n");
         return 1;
     }
     BlockDevice* d = get_disk(argv[1]);
@@ -133,8 +134,9 @@ int cmd_mkpart(int argc, char** argv) {
     console::printf("Created %s (", name);
     print_size(p ? p->sectors : 0);
     console::printf(").");
-    if (kind == partition::Kind::FAT16 || kind == partition::Kind::FAT32)
-        console::printf(" Format it with: format %s %s\n", name, kind == partition::Kind::FAT16 ? "fat16" : "fat32");
+    if (kind == partition::Kind::FAT16 || kind == partition::Kind::FAT32 || kind == partition::Kind::EXFAT)
+        console::printf(" Format it with: format %s %s\n", name,
+                        kind == partition::Kind::FAT16 ? "fat16" : kind == partition::Kind::FAT32 ? "fat32" : "exfat");
     else console::putc('\n');
     return 0;
 }
@@ -160,28 +162,31 @@ int cmd_rmpart(int argc, char** argv) {
 }
 
 int cmd_format(int argc, char** argv) {
-    if (argc < 3 || (strcmp(argv[2], "fat16") && strcmp(argv[2], "fat32"))) {
-        if (argc >= 3 && !strcmp(argv[2], "ntfs")) console::write("format: creating NTFS is not supported (fat16 or fat32)\n");
-        else console::write("usage: format <partition> fat16|fat32 [label]\n");
+    bool exfat = argc >= 3 && !strcmp(argv[2], "exfat");
+    if (argc < 3 || (strcmp(argv[2], "fat16") && strcmp(argv[2], "fat32") && !exfat)) {
+        if (argc >= 3 && !strcmp(argv[2], "ntfs")) console::write("format: creating NTFS is not supported (fat16, fat32 or exfat)\n");
+        else console::write("usage: format <partition> fat16|fat32|exfat [label]\n");
         return 1;
     }
     partition::Partition* p = volumes::find_partition(argv[1]);
     if (!p) { console::printf("format: no such partition: %s (see 'parts')\n", argv[1]); return 1; }
     if (refuse_boot_disk(p->disk)) return 1;
-    int bits = argv[2][3] == '3' ? 32 : 16;
-    const char* label = argc > 3 ? argv[3] : "NO NAME";
+    int bits = exfat ? 0 : argv[2][3] == '3' ? 32 : 16;
+    const char* label = argc > 3 ? argv[3] : (exfat ? "" : "NO NAME");
+    char kind[8];
+    ksnprintf(kind, sizeof(kind), exfat ? "exFAT" : "FAT%d", bits);
     char q[128];
-    ksnprintf(q, sizeof(q), "Format %s (%u MiB) as FAT%d? Everything on it will be erased.", p->name, p->sectors / 2048, bits);
+    ksnprintf(q, sizeof(q), "Format %s (%u MiB) as %s? Everything on it will be erased.", p->name, p->sectors / 2048, kind);
     if (!shell::confirm(q)) { console::write("Cancelled.\n"); return 1; }
     BlockDevice* disk = p->disk;
     int number = p->number;
     volumes::unmount_disk(disk);
     console::write("Formatting...\n");
-    int r = FatFs::format(p, bits, label);
-    if (r == fs::OK) r = partition::set_mbr_type(disk, number, bits == 32 ? 0x0C : 0x06);
+    int r = exfat ? ExfatFs::format(p, label) : FatFs::format(p, bits, label);
+    if (r == fs::OK) r = partition::set_mbr_type(disk, number, exfat ? 0x07 : bits == 32 ? 0x0C : 0x06);
     volumes::rescan(disk);
     if (r == fs::ERR_NO_SPACE) {
-        console::printf("format: partition too small for FAT%d%s\n", bits, bits == 32 ? " (needs about 33 MiB; try fat16)" : "");
+        console::printf("format: partition too small for %s%s\n", kind, bits == 32 ? " (needs about 33 MiB; try fat16)" : "");
         return 1;
     }
     if (r == fs::ERR_TOO_BIG) { console::write("format: partition too big for FAT16 (max about 4 GiB; use fat32)\n"); return 1; }
@@ -190,7 +195,7 @@ int cmd_format(int argc, char** argv) {
     ksnprintf(name, sizeof(name), "%s", argv[1]);
     partition::Partition* np = volumes::find_partition(name);
     char mp[24];
-    console::printf("Done. %s is FAT%d", name, bits);
+    console::printf("Done. %s is %s", name, kind);
     if (np && volumes::mount_point(np, mp, sizeof(mp))) console::printf(", mounted at %s", mp);
     console::write(".\n");
     return 0;

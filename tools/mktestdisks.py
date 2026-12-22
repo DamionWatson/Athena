@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Create extra disk images for testing TextOS storage support (Linux only).
 
-Needs: sfdisk, sgdisk, mkfs.fat, mtools (mcopy/mmd), mkntfs and ntfs-3g
-(mounting NTFS uses FUSE through sudo). Produces in OUTDIR:
+Needs: sfdisk, sgdisk, mkfs.fat, mtools (mcopy/mmd), mkntfs, ntfs-3g, exfatprogs
+and exfat-fuse (mounting NTFS and exFAT uses FUSE through sudo). Produces in OUTDIR:
 
   mbr.img    96 MiB, MBR: p1 FAT32 "USBDATA" (48 MiB), p2 NTFS "WINDATA" (rest)
   gpt.img    64 MiB, GPT: p1 FAT32 "GPTVOL" (40 MiB), p2 FAT16 "SMALL" (rest)
+  exfat.img  48 MiB, MBR: p1 exFAT "CAMERA" (needs exfatprogs and exfat-fuse)
+  hiber.img  32 MiB, MBR: p1 NTFS "HIBER" with a hibernated hiberfil.sys
   blank.img  64 MiB of zeros, for partitioning/formatting tests
 
 usage: mktestdisks.py OUTDIR
@@ -114,17 +116,76 @@ def make_gpt(out, work):
     splice(disk, fat16, first)
 
 
+def make_exfat(out, work):
+    disk = os.path.join(out, "exfat.img")
+    blank(disk, 48 * MiB)
+    run("sfdisk", "-q", disk, input=b"label: dos\nstart=2048, type=7\n")
+    part = os.path.join(work, "exfat.img")
+    blank(part, 48 * MiB - 2048 * 512)
+    run("mkfs.exfat", "-L", "CAMERA", "-c", "4K", part)
+    mnt = os.path.join(work, "exmnt")
+    os.makedirs(mnt, exist_ok=True)
+    loop = subprocess.run((["sudo", "-n"] if os.geteuid() != 0 else []) + ["losetup", "-f", "--show", part],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    sudo("mount.exfat-fuse", loop, mnt)          # exfat-fuse wants a block device
+    try:
+        def put(rel, data):
+            tmp = os.path.join(work, "tmpfile")
+            with open(tmp, "wb") as f:
+                f.write(data)
+            sudo("cp", tmp, os.path.join(mnt, rel))
+        sudo("mkdir", "-p", os.path.join(mnt, "Holiday Photos"), os.path.join(mnt, "deep/a/b"),
+             os.path.join(mnt, "lots"))
+        put("hello.txt", b"Hello from exFAT!\n")
+        put("Holiday Photos/A very long file name for an exFAT volume.txt", b"long names are fine\n")
+        put("deep/a/b/c.txt", b"three levels down\n")
+        put("caf\u00e9.txt", b"accent\n")
+        put("big.bin", pattern(700 * 1024))
+        put("video.bin", pattern(1024 * 1024))
+        for i in range(60):                      # more than one 4 KiB cluster of entries
+            put(f"lots/entry{i:02d}.txt", f"entry {i}\n".encode())
+    finally:
+        sudo("umount", mnt)
+        sudo("losetup", "-d", loop)
+    splice(disk, part, 2048)
+
+
+def make_hiber(out, work):
+    disk = os.path.join(out, "hiber.img")
+    blank(disk, 32 * MiB)
+    run("sfdisk", "-q", disk, input=b"label: dos\nstart=2048, type=7\n")
+    part = os.path.join(work, "hiber.img")
+    blank(part, 32 * MiB - 2048 * 512)
+    run("mkntfs", "-F", "-Q", "-q", "-s", "512", "-c", "4096", "-p", "2048", "-L", "HIBER", part)
+    mnt = os.path.join(work, "hbmnt")
+    os.makedirs(mnt, exist_ok=True)
+    sudo("ntfs-3g", part, mnt)
+    try:
+        tmp = os.path.join(work, "tmpfile")
+        with open(tmp, "wb") as f:
+            f.write(b"hibr" + bytes(8188))        # what Windows leaves when it hibernates
+        sudo("cp", tmp, os.path.join(mnt, "hiberfil.sys"))
+        with open(tmp, "wb") as f:
+            f.write(b"left by Windows\n")
+        sudo("cp", tmp, os.path.join(mnt, "notes.txt"))
+    finally:
+        sudo("umount", mnt)
+    splice(disk, part, 2048)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    for tool in ("sfdisk", "sgdisk", "mkfs.fat", "mcopy", "mkntfs", "ntfs-3g"):
+    for tool in ("sfdisk", "sgdisk", "mkfs.fat", "mcopy", "mkntfs", "ntfs-3g", "mkfs.exfat", "mount.exfat-fuse"):
         if not shutil.which(tool):
             sys.exit(f"missing tool: {tool}")
     with tempfile.TemporaryDirectory() as work:
         make_mbr(out, work)
         make_gpt(out, work)
+        make_exfat(out, work)
+        make_hiber(out, work)
     blank(os.path.join(out, "blank.img"), 64 * MiB)
     print(f"test disks written to {out}")
 
